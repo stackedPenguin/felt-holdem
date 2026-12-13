@@ -158,7 +158,7 @@ export class TableScreen {
       const inward = k === 0 ? 0.6 : 0.64;
       bet.push({ x: cx + (p.x - cx) * inward, y: cy + (p.y - cy) * inward });
       const dx = p.x - cx, dy = p.y - cy, len = Math.hypot(dx, dy) || 1;
-      dealer.push({ x: cx + dx * 0.8 + (-dy / len) * 34, y: cy + dy * 0.8 + (dx / len) * 34 });
+      dealer.push({ x: cx + dx * 0.86 + (-dy / len) * 54, y: cy + dy * 0.86 + (dx / len) * 54 });
     }
     this.pos = { seat, bet, dealer, center: { x: cx, y: cy }, pot: { x: cx, y: cy - cardW * 0.7 - 24 }, w, h: hgt };
     this.centerEl.style.left = cx + 'px';
@@ -424,7 +424,7 @@ export class TableScreen {
       if (live && opp > 0) {
         this.computeEquity(myCards!, board, opp);
         if (this.eqVal != null) {
-          hint.append(h('small', {}, `Wins about ${Math.round(this.eqVal * 100)}% against ${opp} ${opp === 1 ? 'hand' : 'hands'}`), h('div', { class: 'meter' }, h('i', { style: { width: Math.round(this.eqVal * 100) + '%' } })));
+          hint.append(h('small', {}, `${Math.round(this.eqVal * 100)}% to win against ${opp}`), h('div', { class: 'meter' }, h('i', { style: { width: Math.round(this.eqVal * 100) + '%' } })));
         }
       }
     } else if (me.folded && inHand) hint.append(h('b', {}, 'Folded'), h('small', {}, 'Next hand soon.'));
@@ -504,7 +504,7 @@ export class TableScreen {
       // snap to the small blind unless all-in
       if (x < L.maxRaiseTo) x = clamp(Math.round(x / step) * step);
       this.raiseTo = x;
-      amt.replaceChildren(fmt(x), h('small', {}, x >= L.maxRaiseTo ? 'all-in' : `${Math.round((x - me.bet) / Math.max(1, potAfterCall) * 100)}% pot`));
+      amt.replaceChildren(fmt(x), h('small', {}, x >= L.maxRaiseTo ? 'all-in' : `${Math.round((x - hand.currentBet) / Math.max(1, potAfterCall) * 100)}% of the pot`));
       if (!fromSlider) slider.value = String(x);
       const p = L.maxRaiseTo > L.minRaiseTo ? ((x - L.minRaiseTo) / (L.maxRaiseTo - L.minRaiseTo)) * 100 : 100;
       slider.style.setProperty('--p', p + '%');
