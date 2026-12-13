@@ -1,0 +1,24 @@
+{
+  "name": "felt-holdem",
+  "version": "1.0.0",
+  "scripts": {
+    "test": "vitest run",
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "license": "MIT",
+  "description": "Hold'em with friends: share a link, play on your phone. Peer-to-peer, no accounts.",
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vite": "^6.4.6",
+    "vitest": "^2.1.9"
+  },
+  "dependencies": {
+    "@vercel/functions": "^3.13.0",
+    "peerjs": "^1.5.5",
+    "qrcode-generator": "^1.4.4"
+  },
+  "type": "module",
+  "private": "true"
+}
