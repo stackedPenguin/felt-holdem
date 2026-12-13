@@ -1,6 +1,6 @@
 // Public table list. Dealers heartbeat a small listing every ~20 s; entries expire after 70 s of silence.
 // Stored in Vercel's Runtime Cache (ephemeral, no database needed). Only a table's own dealer can update or
-// remove its listing: the first heartbeat binds the code to a hash of a random per-table key for a week.
+// remove its listing: each heartbeat binds the code to a hash of a random per-table key for slightly longer than the listing lives.
 // Requests are limited per IP (15 writes / 60 reads a minute, best effort per warm instance).
 import { getCache } from '@vercel/functions';
 import { createHash } from 'node:crypto';
@@ -10,7 +10,7 @@ const NS = 'felt-holdem-lobby-v1';
 const INDEX = 'index';
 const TTL = 70;
 const MAX = 60;
-const OWNER_TTL = 7 * 24 * 3600;
+const OWNER_TTL = TTL + 30; // ownership lapses shortly after the listing dies
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 const str = (v, n) => String(v ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, n);
 const int = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.floor(Number(v) || 0)));
@@ -45,12 +45,13 @@ export default async function handler(req, res) {
   const code = str(b.code, 5).toUpperCase();
   const key = str(b.key, 64);
   if (!/^[A-Z0-9]{5}$/.test(code) || key.length < 16) { res.status(400).json({ error: 'bad listing' }); return; }
-  // ownership outlives the listing: the first dealer to list a code keeps it for a week
+  // ownership lives as long as the listing (refreshed by every heartbeat), so dead codes can't be squatted
   const owner = await cache.get('owner:' + code);
   if (owner && owner !== sha(key)) { res.status(403).json({ error: 'not your table' }); return; }
-  if (!owner) await cache.set('owner:' + code, sha(key), { ttl: OWNER_TTL });
+  await cache.set('owner:' + code, sha(key), { ttl: OWNER_TTL });
   if (b.close) {
     await cache.delete('t:' + code);
+    await cache.delete('owner:' + code);
     res.status(200).json({ ok: true });
     return;
   }

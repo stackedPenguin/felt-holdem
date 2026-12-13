@@ -143,7 +143,11 @@ export class Session {
     const c = this.commits.get(id), o = this.orders.get(id);
     if (!c || !o || c.mine !== null) return;
     const dealt = o.mySeat >= 0 && o.order.includes(o.mySeat);
-    if (!dealt) return;
+    if (!dealt) {
+      // holding cards while not in the derived deal order is itself a mismatch
+      if (o.mySeat >= 0 && o.myCards) { c.mine = false; this.emit('verify'); }
+      return;
+    }
     c.mine = !!o.myCards && verifyMine(c.hashes, o.order, o.mySeat, o.myCards, c.mineOpen);
     this.emit('verify');
   }
@@ -151,6 +155,14 @@ export class Session {
   private onCommit(m: Msg) {
     const hashes: string[] = m.hashes;
     if (!Array.isArray(hashes) || typeof m.id !== 'number') return;
+    const prev = this.commits.get(m.id);
+    if (prev) {
+      // the first seal for a hand is final; a different one later is flagged
+      if (prev.root !== sealRoot(hashes)) { prev.mine = false; prev.board = false; this.emit('verify'); }
+      return;
+    }
+    // a seal that only arrives after the hand was already on screen proves nothing: ignore it
+    if (this.orders.has(m.id)) return;
     this.commits.set(m.id, { id: m.id, hashes, root: sealRoot(hashes), mine: null, board: null, mineOpen: Array.isArray(m.mine) ? m.mine : undefined });
     if (this.commits.size > 40) this.commits.delete(Math.min(...this.commits.keys()));
     this.checkMine(m.id);
@@ -163,7 +175,13 @@ export class Session {
     const vh = this.view?.hand;
     if (!o || !vh || vh.id !== m.id || !vh.result) { c.board = false; this.emit('verify'); return; }
     const shown: Record<number, Card[] | null> = {};
-    for (const seat of Object.keys(vh.result.names).map(Number)) shown[seat] = this.view!.seats[seat]?.cards || null;
+    // shown hands come from what is on screen, not from the dealer's result summary
+    const v = this.view!;
+    v.seats.forEach((x, i) => {
+      if (!x?.cards) return;
+      if (i !== v.mySeat) shown[i] = x.cards;
+      else if (x.inHand && !x.folded && !vh.result!.uncontested) shown[i] = x.cards;
+    });
     c.board = verifyReveal(c.hashes, o.order, vh.board, shown, m.open);
     const h = this.history.find((x) => x.id === m.id);
     if (h) h.verified = c.board;
