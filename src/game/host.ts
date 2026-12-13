@@ -4,6 +4,7 @@ import { Card, cardStr } from '../engine/cards';
 import { Table, TableEvent, IllegalAction } from '../engine/table';
 import { botMove } from '../engine/bot';
 import { sha256, randomHex } from '../lib/sha256';
+import { commitCard, sealRoot } from './verify';
 import { HostLink, Msg } from '../net/link';
 import type { ChatLine, HandSummary, Intent, SeatView, Settings, View } from './types';
 
@@ -365,8 +366,8 @@ export class HostGame {
     const t = this.table;
     const h = t.startHand();
     // commit to every card position before anyone acts: hash(card + per-position salt)
-    const salts = h.deck.map(() => randomHex(8));
-    const hashes = h.deck.map((c, i) => sha256(cardStr(c) + salts[i]).slice(0, 16));
+    const salts = h.deck.map(() => randomHex(16));
+    const hashes = h.deck.map((c, i) => commitCard(c, salts[i]));
     this.secrets = { id: h.id, salts, hashes };
     this.handLines = [];
     this.handNames = {};
@@ -383,7 +384,7 @@ export class HostGame {
     const mine: { pos: number; card: Card; salt: string }[] = [];
     const i = h.order.indexOf(seat);
     if (i >= 0) for (const pos of [i, i + h.order.length]) mine.push({ pos, card: h.deck[pos], salt: sec.salts[pos] });
-    this.toPid(pid, { t: 'commit', id: h.id, hashes: sec.hashes, root: sha256(sec.hashes.join('')).slice(0, 16), mine });
+    this.toPid(pid, { t: 'commit', id: h.id, hashes: sec.hashes, root: sealRoot(sec.hashes), mine });
   }
 
   private processEvents() {
@@ -440,7 +441,7 @@ export class HostGame {
         name: this.handNames[s] || 'Seat ' + (s + 1), seat: s,
         cards: r.shown[s] || null, net: (r.payouts[s] || 0) - h.seats[s].total, hand: r.names[s] || '',
       })),
-      lines: [...this.handLines], commit: sec ? sha256(sec.hashes.join('')).slice(0, 16) : '',
+      lines: [...this.handLines], commit: sec ? sealRoot(sec.hashes) : '',
     };
     this.history.unshift(sum);
     this.history.length = Math.min(this.history.length, 30);
@@ -520,7 +521,7 @@ export class HostGame {
         button: h.button, sbSeat: h.sbSeat, bbSeat: h.bbSeat, toAct: h.toAct, currentBet: h.currentBet,
         deadline: this.deadline, turnMs: this.turnMs,
         result: r ? { uncontested: r.uncontested, pots: r.pots.map((p) => ({ amount: p.amount, winners: p.winners, hand: p.hand, eligible: p.eligible.length })), payouts: r.payouts, best: r.best, names: r.names } : null,
-        commit: this.secrets && this.secrets.id === h.id ? sha256(this.secrets.hashes.join('')).slice(0, 16) : '',
+        commit: this.secrets && this.secrets.id === h.id ? sealRoot(this.secrets.hashes) : '',
         runout: t.isRunout(),
       } : null,
       legal: mySeat >= 0 && !t.needsAdvance() ? t.legal(mySeat) : null,

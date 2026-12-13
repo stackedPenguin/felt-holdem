@@ -1,6 +1,7 @@
 // One table session from this browser's point of view: either we are the dealer (HostGame runs here) or a guest
 // connected to the dealer. Both look the same to the UI. Also checks the dealer's per-card commitments.
-import { Card, cardStr } from '../engine/cards';
+import type { Card } from '../engine/cards';
+import { Opening, dealOrder, sealRoot, verifyMine, verifyReveal } from './verify';
 import { sha256, randomHex } from '../lib/sha256';
 import { GuestLink, Msg } from '../net/link';
 import { HostGame, loadSaved, pidOf } from './host';
@@ -18,9 +19,15 @@ export function myToken(): string {
 export function myName(): string {
   try { return localStorage.getItem('felt.name') || ''; } catch { return ''; }
 }
+/** Per-table credential: the long-lived browser token never leaves this device, so one dealer can't replay it elsewhere. */
+export const tableToken = (token: string, code: string) => sha256('felt-table:' + token + ':' + code);
 export function saveName(n: string) { try { localStorage.setItem('felt.name', n.slice(0, 16)); } catch { /* ignore */ } }
 
-interface Commit { id: number; hashes: string[]; root: string; mine: boolean | null; board: boolean | null }
+interface Commit {
+  id: number; hashes: string[]; root: string; mine: boolean | null; board: boolean | null;
+  /** Raw openings for my cards, checked once the hand's first view arrives. */
+  mineOpen: Opening[] | undefined;
+}
 
 export class Session {
   view: View | null = null;
@@ -37,8 +44,13 @@ export class Session {
   private listeners = new Set<(c: Change) => void>();
   private wantSeat = false;
 
-  constructor(readonly code: string, private token: string, private name: string) {
-    this.me = pidOf(token);
+  /** Deal order per hand, derived locally from the first view of that hand. */
+  private orders = new Map<number, { order: number[]; mySeat: number; myCards: Card[] | null }>();
+  private token: string;
+
+  constructor(readonly code: string, deviceToken: string, private name: string) {
+    this.token = tableToken(deviceToken, code);
+    this.me = pidOf(this.token);
   }
 
   on(fn: (c: Change) => void) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
@@ -49,7 +61,7 @@ export class Session {
     const saved = loadSaved(this.code);
     const h = new HostGame(this.code, settings || saved!.settings, this.token, this.name, saved);
     this.host = h;
-    h.onView = (v) => { this.view = v; this.skew = 0; this.emit('view'); };
+    h.onView = (v) => { this.view = v; this.skew = 0; this.noteView(v); this.emit('view'); };
     h.onChat = (l) => this.addChat(l);
     h.onHistory = (list) => { this.history = list; this.emit('history'); };
     h.onCommit = (m) => this.onCommit(m);
@@ -86,6 +98,7 @@ export class Session {
         const first = !this.view;
         this.view = m.v as View;
         this.skew = this.view.now - Date.now();
+        this.noteView(this.view);
         this.emit('view');
         if (first && this.wantSeat && this.view.mySeat < 0) { this.wantSeat = false; this.send({ t: 'sit' }); }
         break;
@@ -117,28 +130,41 @@ export class Session {
   }
 
   // ---------- deck commitments ----------
+  private noteView(v: View) {
+    const hand = v.hand;
+    if (!hand || this.orders.has(hand.id) || hand.street === 'done') return;
+    const inHand = v.seats.map((x, i) => (x?.inHand ? i : -1)).filter((i) => i >= 0);
+    this.orders.set(hand.id, { order: dealOrder(inHand, hand.button, v.settings.maxSeats), mySeat: v.mySeat, myCards: v.mySeat >= 0 ? v.seats[v.mySeat]?.cards || null : null });
+    if (this.orders.size > 40) this.orders.delete(Math.min(...this.orders.keys()));
+    this.checkMine(hand.id);
+  }
+
+  private checkMine(id: number) {
+    const c = this.commits.get(id), o = this.orders.get(id);
+    if (!c || !o || c.mine !== null) return;
+    const dealt = o.mySeat >= 0 && o.order.includes(o.mySeat);
+    if (!dealt) return;
+    c.mine = !!o.myCards && verifyMine(c.hashes, o.order, o.mySeat, o.myCards, c.mineOpen);
+    this.emit('verify');
+  }
+
   private onCommit(m: Msg) {
     const hashes: string[] = m.hashes;
-    if (!Array.isArray(hashes) || hashes.length !== 52) return;
-    const root = sha256(hashes.join('')).slice(0, 16);
-    let mine: boolean | null = null;
-    if (Array.isArray(m.mine) && m.mine.length) mine = m.mine.every((o: { pos: number; card: Card; salt: string }) => open(hashes, o));
-    this.commits.set(m.id, { id: m.id, hashes, root, mine, board: null });
+    if (!Array.isArray(hashes) || typeof m.id !== 'number') return;
+    this.commits.set(m.id, { id: m.id, hashes, root: sealRoot(hashes), mine: null, board: null, mineOpen: Array.isArray(m.mine) ? m.mine : undefined });
     if (this.commits.size > 40) this.commits.delete(Math.min(...this.commits.keys()));
+    this.checkMine(m.id);
     this.emit('verify');
   }
 
   private onReveal(m: Msg) {
-    const c = this.commits.get(m.id);
+    const c = this.commits.get(m.id), o = this.orders.get(m.id);
     if (!c) return;
-    const n = (m.order as number[]).length;
-    const boardPos = new Set([2 * n + 1, 2 * n + 2, 2 * n + 3, 2 * n + 5, 2 * n + 7]);
-    const ok = (m.open as { pos: number; card: Card; salt: string }[]).every((o) => open(c.hashes, o));
-    // the opened board cards must be the ones actually shown on the table
     const vh = this.view?.hand;
-    const board = vh && vh.id === m.id ? vh.board : null;
-    const boardOk = !board || board.every((card) => (m.open as { pos: number; card: Card }[]).some((o) => o.card === card && boardPos.has(o.pos)));
-    c.board = ok && boardOk;
+    if (!o || !vh || vh.id !== m.id || !vh.result) { c.board = false; this.emit('verify'); return; }
+    const shown: Record<number, Card[] | null> = {};
+    for (const seat of Object.keys(vh.result.names).map(Number)) shown[seat] = this.view!.seats[seat]?.cards || null;
+    c.board = verifyReveal(c.hashes, o.order, vh.board, shown, m.open);
     const h = this.history.find((x) => x.id === m.id);
     if (h) h.verified = c.board;
     this.emit('verify');
@@ -151,8 +177,4 @@ export class Session {
     this.guest?.close();
     this.net = 'closed';
   }
-}
-
-function open(hashes: string[], o: { pos: number; card: Card; salt: string }) {
-  return typeof o.pos === 'number' && hashes[o.pos] === sha256(cardStr(o.card) + o.salt).slice(0, 16);
 }

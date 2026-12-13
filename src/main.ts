@@ -1,7 +1,7 @@
 import './ui/style.css';
 import { renderHome, CreateChoice } from './ui/home';
 import { TableScreen } from './ui/table';
-import { Session, myName, myToken, saveName } from './game/session';
+import { Session, myName, myToken, saveName, tableToken } from './game/session';
 import { loadSaved, pidOf } from './game/host';
 import { cleanCode, newCode } from './net/link';
 import { h, sheet } from './ui/dom';
@@ -41,7 +41,7 @@ async function openTable(code: string) {
   try { pending = JSON.parse(sessionStorage.getItem('felt.create.' + code) || 'null'); } catch { /* ignore */ }
   const token = myToken();
   const saved = loadSaved(code);
-  const amHost = !!pending || (!!saved && saved.hostPid === pidOf(token));
+  const amHost = !!pending || (!!saved && saved.hostPid === pidOf(tableToken(token, code)));
   let name = myName();
   if (!name) name = await askName(code);
   const s = new Session(code, token, name);

@@ -735,7 +735,7 @@ export class TableScreen {
         h('p', { class: 'sub' }, 'Before anyone acts, the dealer seals the deck: it publishes a fingerprint of every card position. Your own cards are checked against the seal as soon as they arrive, and the board and every shown hand are checked when the hand ends. So the dealer can’t swap cards mid-hand without it showing.'),
         h('p', { class: 'sub' }, 'What the seal can’t do: stop the dealer’s own device from knowing the cards. For a game with real stakes, deal from a device that isn’t playing, like a laptop or a TV, and turn on “I’m only dealing” when you open the table.'),
         c ? h('div', { class: 'panel' },
-          h('div', {}, h('b', {}, `Hand ${c.id}`), h('small', { style: { color: 'var(--ivory-dim)', marginLeft: '8px' } }, 'seal ' + c.root)),
+          h('div', {}, h('b', {}, `Hand ${c.id}`), h('small', { style: { color: 'var(--ivory-dim)', marginLeft: '8px' } }, 'seal ' + c.root.slice(0, 16))),
           h('div', {}, c.mine === null ? 'You were not dealt in.' : c.mine ? h('span', { class: 'tick' }, 'Your cards match the seal') : h('span', { class: 'cross' }, 'Your cards do not match the seal')),
           h('div', {}, c.board === null ? 'Board check runs when the hand ends.' : c.board ? h('span', { class: 'tick' }, 'Board and shown hands match the seal') : h('span', { class: 'cross' }, 'Board or shown cards do not match the seal'))) : '',
         h('div', { style: { marginTop: '14px' } }, h('button', { class: 'btn btn-ghost', style: { width: '100%' }, onclick: close }, 'Done')));

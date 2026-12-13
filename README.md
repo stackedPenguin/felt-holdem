@@ -85,10 +85,12 @@ player who is also dealing, and who is willing to open the browser's developer t
 cards. This is the basic trade-off of a host-authoritative peer-to-peer design.
 
 **What the deck seal does.** When a hand is dealt, the dealer publishes a commitment for every one of the 52 deck
-positions: a SHA-256 hash of the card plus a random per-position salt. Each player receives the salts for their
-own two cards and checks them against the published hashes immediately. When the hand ends, the dealer reveals
-the salts for the board and for every hand shown at showdown, and every browser checks those too, including
-that the revealed board cards are the ones actually on the table. The result appears as "Deck checked" on the
+positions: a full SHA-256 hash of the card plus a random 128-bit per-position salt. Each player's browser works
+out the deal order itself (from the button and the seats dealt in), receives the salts for its own two cards and
+checks that they open exactly its two positions and match the cards on screen; a missing opening counts as a
+failure. When the hand ends, the dealer reveals the salts for the board and for every hand shown at showdown, and
+every browser checks that each opening sits at the position the dealing order puts it, matches the card shown on
+the table, and that nothing is missing, duplicated or extra. The result appears as "Deck checked" on the
 table and in the hand history.
 
 This proves that the deck order was fixed before anyone acted: the dealer cannot swap the turn or river, or
@@ -96,6 +98,9 @@ change a shown hand, after seeing how the betting went, without the check failin
 
 **What it does not prove.** It does not prove the shuffle was random, and it does not stop the dealer's device
 from reading hole cards. Folded and unshown hands are never revealed, so they are not checked.
+
+**Identity.** Your browser keeps a random device token that never leaves it; each table only ever sees a
+per-table credential derived from it, so a dealer cannot reuse your identity at another table.
 
 **Recommendation.** For games where it matters, deal from a device that is not playing, such as a laptop or a TV.
 Turn on **"I'm only dealing"** when you open the table and the dealer's screen runs the game without taking a
