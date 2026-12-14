@@ -349,3 +349,54 @@ input[type=range].bet-slider::-moz-range-thumb { width: 28px; height: 28px; bord
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* ---------- right-edge control stack (3D toggle, table actions), just above the action dock ---------- */
+.sidectl { position: absolute; z-index: 6; right: calc(env(safe-area-inset-right, 0px) + 8px); bottom: 10px; display: flex; flex-direction: column; gap: 6px; opacity: 0.75; transition: opacity 0.15s; }
+.sidectl:hover, .sidectl:focus-within { opacity: 1; }
+.ib { appearance: none; width: 34px; height: 30px; border-radius: 8px; padding: 0; display: grid; place-items: center; font-size: 13px; font-weight: 700; font-family: var(--ui);
+  border: 1px solid rgba(236,210,154,0.55); background: rgba(27,18,14,0.82); color: var(--brass-hi); touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+.ib.small { font-size: 10px; letter-spacing: 0.04em; }
+.ib:active { background: rgba(201,161,91,0.3); }
+.ib.on, .ib[aria-pressed="true"] { border-color: var(--brass-hi); background: var(--brass); color: var(--ink); }
+.ib.busy { opacity: 0.5; pointer-events: none; }
+.theme-boysclub .ib { border-color: rgba(247,147,26,0.7); background: rgba(16,23,15,0.85); color: #ffad42; }
+.theme-boysclub .ib.on, .theme-boysclub .ib[aria-pressed="true"] { background: #f7931a; border-color: #ffc061; color: #15130d; }
+
+/* table actions tray */
+.emote-tray { position: absolute; z-index: 7; right: calc(env(safe-area-inset-right, 0px) + 50px); bottom: 10px; width: min(300px, calc(100% - 64px)); max-height: min(58%, 380px); overflow-y: auto; overscroll-behavior: contain;
+  background: rgba(20,13,10,0.96); border: 1px solid rgba(236,210,154,0.35); border-radius: 12px; padding: 4px 8px 8px; box-shadow: 0 12px 40px rgba(0,0,0,0.55); animation: fade 0.15s ease both; }
+.theme-boysclub .emote-tray { background: rgba(14,21,13,0.96); border-color: rgba(247,147,26,0.5); }
+.et-h { font-size: 9.5px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ivory-dim); margin: 6px 2px 4px; }
+.et-row { display: flex; flex-wrap: wrap; gap: 4px; }
+.emote-chip { appearance: none; border: 1px solid var(--ivory-faint); background: rgba(255,255,255,0.05); color: var(--ivory); border-radius: 99px; padding: 3px 8px 3px 5px; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; gap: 4px; min-height: 26px; }
+.emote-chip:active { background: rgba(201,161,91,0.25); }
+.emote-chip.ghost { color: var(--ivory-dim); }
+.emote-chip .ei { font-size: 12px; line-height: 1; }
+.et-row.coins .emote-chip { padding: 6px 12px 6px 6px; font-size: 13px; }
+.coin-ico { width: 22px; height: 22px; border-radius: 50%; display: inline-grid; place-items: center; font: 800 13px/1 var(--ui); color: #fff8e6; box-shadow: inset 0 0 0 2px rgba(0,0,0,0.18); }
+.coin-ico.btc { background: radial-gradient(circle at 35% 30%, #ffd08a, #f7931a 60%, #c76f05); transform: rotate(12deg); }
+.coin-ico.doge { background: radial-gradient(circle at 35% 30%, #fff2b8, #e1b941 60%, #a8841a); }
+.et-foot { font-size: 10px; color: var(--ivory-dim); margin-top: 6px; }
+.emote-fx { position: absolute; z-index: 8; pointer-events: none; display: flex; align-items: center; gap: 5px; max-width: 190px; padding: 4px 9px 4px 6px; border-radius: 12px;
+  background: rgba(10,8,6,0.85); border: 1px solid var(--brass); color: var(--ivory); font-size: 11.5px; font-weight: 700; line-height: 1.2; transform: translate(-50%, -100%); margin-top: -34px; }
+.emote-fx .ei { font-size: 16px; }
+.emote-chips { position: absolute; z-index: 6; pointer-events: none; transform: translate(-50%, -50%); display: grid; perspective: 200px; }
+.emote-chips > * { grid-area: 1 / 1; }
+.emote-cup { position: absolute; right: -14px; bottom: -6px; font-size: 20px; pointer-events: none; }
+.seat .ava .shades { position: absolute; left: 50%; top: 38%; width: 40px; transform: translateX(-50%); pointer-events: none; z-index: 2; }
+.seat .ava .shades svg { width: 100%; display: block; }
+.seat .ava.hood { box-shadow: 0 0 0 3px #2b2e34, 0 -6px 0 3px #3a3d44, 0 4px 12px rgba(0,0,0,0.5); }
+
+/* ---------- 3D view (three.js canvas under the same HTML controls) ---------- */
+.scene3d { position: absolute; inset: 0; z-index: 0; overflow: hidden; touch-action: none; }
+.scene3d canvas { display: block; width: 100% !important; height: 100% !important; }
+.scene3d::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(120% 90% at 50% 45%, transparent 55%, rgba(0,0,0,0.45) 100%); }
+.room.mode3d .stage > .felt, .room.mode3d .stage > .seat, .room.mode3d .stage > .bet, .room.mode3d .stage > .dealer,
+.room.mode3d .stage > .fly, .room.mode3d .center .board, .room.mode3d .center .pot { display: none !important; }
+/* the 3D scene shows the table; keep only messages, the result banner and the deck check floating near the top */
+.room.mode3d .center { top: 10px !important; transform: translateX(-50%); pointer-events: none; z-index: 2; }
+.room.mode3d .center .center-msg .btn, .room.mode3d .center .center-msg button, .room.mode3d .center .verify-chip { pointer-events: auto; }
+.room.mode3d .center .banner b { font-size: 19px; }
+.room.mode3d .center .banner { background: rgba(0,0,0,0.45); border-radius: 14px; padding: 6px 12px; }
+.room.mode3d .center .banner:empty { display: none; }
+.room.mode3d .center .center-msg:not(:empty) { background: rgba(0,0,0,0.5); border-radius: 14px; padding: 10px 14px; color: var(--ivory); }

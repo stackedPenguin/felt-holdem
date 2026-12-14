@@ -85,7 +85,12 @@ export class HostLink {
         peer.on('open', () => this.onStatus('online'));
         peer.on('error', (e: any) => {
           const type = e?.type || '';
-          if (opened) { if (type !== 'peer-unavailable') this.onStatus('error', type); return; }
+          if (opened) {
+            // the broker still held our old registration after a forced re-register: try again shortly
+            if (type === 'unavailable-id') { setTimeout(() => { if (!this.closed && peer.disconnected && !peer.destroyed) try { peer.reconnect(); } catch { /* ignore */ } }, 2000); return; }
+            if (type !== 'peer-unavailable') this.onStatus('error', type);
+            return;
+          }
           peer.destroy();
           // after a reload the broker may hold our old registration for a few seconds
           if ((type === 'unavailable-id' || type === 'network' || type === 'server-error' || type === 'socket-error') && left > 0) {
@@ -120,10 +125,15 @@ export class HostLink {
     try { c?.close(); } catch { /* ignore */ }
   }
   /** Back from background / network change: make sure we are still registered with the broker. */
-  wake() {
+  wake(force = false) {
     if (this.closed || !this.peer) return;
     if (this.peer.destroyed) { this.start(3).catch(() => {}); return; }
-    if (this.peer.disconnected) { try { this.peer.reconnect(); } catch { /* ignore */ } }
+    // after the tab was asleep (iOS suspends it) the broker socket can look open but be dead: re-register now.
+    // Existing data channels are peer-to-peer and survive this.
+    const peer = this.peer;
+    const again = () => { if (!this.closed && this.peer === peer && peer.disconnected && !peer.destroyed) try { peer.reconnect(); } catch { /* ignore */ } };
+    if (force && !peer.disconnected) { try { peer.disconnect(); } catch { /* ignore */ } setTimeout(again, 400); return; }
+    again();
   }
 
   close() {
@@ -143,6 +153,10 @@ export class GuestLink {
   private fails = 0;
   private watchdog = 0;
   private retryT = 0;
+  /** When the current attempt to reach the host began (reset on success and on a manual retry). */
+  private since = 0;
+  /** Silence after which a joining player is told the host can't be reached (we keep retrying regardless). */
+  static readonly GIVE_UP_MS = 8000;
   state: 'connecting' | 'online' | 'reconnecting' | 'notfound' = 'connecting';
   onMsg: (m: Msg) => void = () => {};
   onState: () => void = () => {};
@@ -152,12 +166,15 @@ export class GuestLink {
   constructor(readonly code: string) {}
 
   async start() {
+    this.since = Date.now();
     await loadIce();
     this.connect();
     this.watchdog = window.setInterval(() => {
       // host pings every 4 s; silence means the link is dead even if the channel looks open
       if (this.state === 'online' && Date.now() - this.lastMsg > 12000) this.fail('silent');
-    }, 2000);
+      // still trying to join after a while: most likely the host's phone is asleep. Say so; keep retrying.
+      if (this.state === 'connecting' && Date.now() - this.since > GuestLink.GIVE_UP_MS) this.setState('notfound');
+    }, 1000);
   }
 
   private setState(s: GuestLink['state']) { if (this.state !== s) { this.state = s; this.onState(); } }
@@ -173,7 +190,7 @@ export class GuestLink {
       c.on('open', () => {
         clearTimeout(t);
         if (this.conn !== c) return;
-        this.fails = 0; this.lastMsg = Date.now();
+        this.fails = 0; this.lastMsg = Date.now(); this.since = Date.now();
         this.setState('online');
         this.onOpen();
       });
@@ -204,16 +221,29 @@ export class GuestLink {
     this.conn = null;
     try { c?.close(); } catch { /* ignore */ }
     this.fails++;
-    if (why === 'unavailable' && this.fails >= 6 && this.state !== 'online' && this.state !== 'reconnecting') { this.setState('notfound'); }
-    else this.setState(this.state === 'online' || this.state === 'reconnecting' ? 'reconnecting' : 'connecting');
+    const joining = this.state !== 'online' && this.state !== 'reconnecting';
+    if (joining && (this.state === 'notfound' || Date.now() - this.since > GuestLink.GIVE_UP_MS)) this.setState('notfound');
+    else this.setState(joining ? 'connecting' : 'reconnecting');
     clearTimeout(this.retryT);
-    this.retryT = window.setTimeout(() => this.connect(), Math.min(4000, 400 * this.fails));
+    // back off 0.5, 1, 2, 4, then every 5 s; a manual retry or the tab waking up resets it
+    this.retryT = window.setTimeout(() => this.connect(), Math.min(5000, 500 * 2 ** Math.min(this.fails - 1, 4)));
   }
 
   /** Try again right away (tab back in the foreground, network change). */
   wake() {
     if (this.closed) return;
     if (!this.conn || !this.conn.open || Date.now() - this.lastMsg > 6000) { clearTimeout(this.retryT); this.fail('wake'); }
+  }
+
+  /** The player pressed Retry: show "finding the table" again and try immediately. */
+  retry() {
+    if (this.closed || this.state === 'online') return;
+    this.since = Date.now(); this.fails = 0;
+    if (this.state === 'notfound') this.setState('connecting');
+    clearTimeout(this.retryT);
+    const c = this.conn; this.conn = null;
+    try { c?.close(); } catch { /* ignore */ }
+    this.connect();
   }
 
   send(m: Msg) {

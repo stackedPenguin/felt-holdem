@@ -12,6 +12,8 @@ import { THEME, avatarSvg } from '../theme';
 import { relayAvailable } from '../net/link';
 import { avatarColor as charColor } from '../theme/characters';
 import { openCustomizer } from './charpicker';
+import type { Scene3D, Scene3DOptions } from './scene3d/types';
+import { EMOTES, emoteById, type Emote, type EmoteMsg } from '../game/emotes';
 
 type XY = { x: number; y: number };
 
@@ -47,24 +49,49 @@ export class TableScreen {
   private eqKey = '';
   private eqVal: number | null = null;
   private dockSig = '';
+  /** When the current guest reconnect began (0 = connected); after a while the pill explains why. */
+  private reconnSince = 0;
   private boardSig = '';
   private timer = 0;
   private off: (() => void)[] = [];
   private wake: WakeLockSentinel | null = null;
+  /** three.js renderer when 3D view is on (lazily loaded); the 2D HTML controls stay on top. */
+  private scene: Scene3D | null = null;
+  private sceneEl: HTMLElement | null = null;
+  private view3dBtn!: HTMLButtonElement;
+  private emoteBtn!: HTMLButtonElement;
+  private recenterBtn!: HTMLButtonElement;
+  private sideCtl!: HTMLElement;
+  private tray: HTMLElement | null = null;
+  private lastEmoteAt = 0;
+  /** Sunglasses / hoodie state per seat, from the action stream (cosmetic, local). */
+  private looks = new Map<number, { pid: string; shades: boolean; hood: boolean }>();
+  private loading3d = false;
 
   constructor(parent: HTMLElement, private s: Session, private onLeave: () => void) {
     this.root = h('div', { class: 'room' });
     parent.replaceChildren(this.root);
     this.build();
     this.off.push(s.on((c) => this.onChange(c)));
-    const ro = new ResizeObserver(() => { this.layout(); this.render(true); });
+    const ro = new ResizeObserver(() => { this.layout(); this.render(true); this.scene?.resize(); });
     ro.observe(this.stage);
     this.off.push(() => ro.disconnect());
     this.timer = window.setInterval(() => this.tickClock(), 250);
     const unlockOnce = () => unlock();
     document.addEventListener('pointerdown', unlockOnce, { once: true });
     this.keepAwake();
-    const vis = () => { if (document.visibilityState === 'visible') { s.guest?.wake(); s.host?.link.wake(); this.keepAwake(); } };
+    let hiddenAt = 0;
+    const vis = () => {
+      if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
+      const away = hiddenAt ? Date.now() - hiddenAt : 0;
+      hiddenAt = 0;
+      s.guest?.wake();
+      if (s.host) {
+        s.host.link.wake(away > 3000);
+        if (away > 5000) toast('Players may have been unable to join while you were away. Keep this screen open while you deal.');
+      }
+      this.keepAwake();
+    };
     const online = () => { s.guest?.wake(); s.host?.link.wake(); };
     document.addEventListener('visibilitychange', vis);
     window.addEventListener('online', online);
@@ -73,6 +100,8 @@ export class TableScreen {
   }
 
   destroy() {
+    this.scene?.dispose(); this.scene = null;
+    this.closeTray();
     clearInterval(this.timer);
     this.off.forEach((f) => f());
     this.wake?.release().catch(() => {});
@@ -107,6 +136,12 @@ export class TableScreen {
     this.centerEl = h('div', { class: 'center' }, this.potEl, this.boardEl, this.bannerEl, this.msgEl, this.verifyEl);
     this.dealerEl = h('div', { class: 'dealer hidden', 'aria-label': 'Dealer button' }, 'D');
     this.stage.append(this.felt, this.centerEl, this.dealerEl);
+    // small control stack at the right edge, just above the action dock (same size as the tower-defense 3D toggle)
+    this.recenterBtn = h('button', { class: 'ib hidden', id: 'recenter', 'aria-label': 'Recenter the 3D camera', title: 'Recenter', html: ICON_RECENTER, onclick: () => this.scene?.recenter() });
+    this.emoteBtn = h('button', { class: 'ib', id: 'emote-btn', 'aria-label': 'Table actions', title: 'Table actions', html: ICON_HAND, onclick: (e: Event) => { e.stopPropagation(); this.toggleTray(); } });
+    this.view3dBtn = h('button', { class: 'ib small', id: 'view3d', 'aria-label': 'Switch to 3D view', 'aria-pressed': 'false', title: '3D view', onclick: () => this.set3D(!this.scene) }, '3D');
+    this.sideCtl = h('div', { class: 'sidectl hidden' }, this.recenterBtn, this.emoteBtn, this.view3dBtn);
+    this.stage.append(this.sideCtl);
     this.dock = h('div', { class: 'dock' });
     this.root.append(top, this.netPill, this.stage, this.dock);
   }
@@ -117,6 +152,7 @@ export class TableScreen {
     else if (c === 'net') this.renderNet();
     else if (c === 'error') toast(s.lastError, true);
     else if (c === 'verify') this.renderVerify();
+    else if (c === 'emote' && s.lastEmote) this.playEmote(s.lastEmote);
     else if (c === 'chat') {
       const last = s.chat[s.chat.length - 1];
       if (!last) return;
@@ -194,6 +230,61 @@ export class TableScreen {
     this.renderDock(v);
     this.renderVerify();
     this.prev = v;
+    this.sideCtl.classList.remove('hidden');
+    this.emoteBtn.classList.toggle('hidden', v.mySeat < 0);
+    if (v.mySeat < 0) this.closeTray();
+    if (!this.scene && !this.loading3d && pref3d() && !this.tried3d) { this.tried3d = true; this.set3D(true); }
+    this.scene?.update(v, this.peekId === v.hand?.id);
+  }
+
+  private tried3d = false;
+  /** Switch between the 2D table and the three.js view. The 3D module (and three.js) loads on first use. */
+  private async set3D(on: boolean, keepPref = false) {
+    if (on === !!this.scene || this.loading3d) return;
+    this.closeTray();
+    if (!on) {
+      this.recenterBtn.classList.add('hidden');
+      this.scene?.dispose(); this.scene = null;
+      this.sceneEl?.remove(); this.sceneEl = null;
+      this.root.classList.remove('mode3d');
+      this.view3dBtn.textContent = '3D'; this.view3dBtn.setAttribute('aria-pressed', 'false'); this.view3dBtn.setAttribute('aria-label', 'Switch to 3D view');
+      if (!keepPref) setPref3d(false);
+      this.seatSig = []; this.boardSig = '';
+      this.layout(); this.render(true);
+      return;
+    }
+    this.loading3d = true; this.view3dBtn.classList.add('busy');
+    try {
+      const { mount } = await import('./scene3d/index');
+      const el = h('div', { class: 'scene3d' });
+      this.stage.prepend(el);
+      const seatOf = (i: number) => this.s.view?.seats[i] || null;
+      const opts: Scene3DOptions = {
+        theme: THEME.characters ? 'boysclub' : 'felt',
+        avatarSvg: (i, mood) => { const sv = seatOf(i); return THEME.characters && sv ? avatarSvg(sv.char, mood) : null; },
+        avatarColor: (i) => { const sv = seatOf(i); return sv ? (THEME.characters ? charColor(sv.char) : avatarColor(sv.pid)) : '#6b4f3a'; },
+        initials, fmt, short,
+        onPeek: () => { const v = this.s.view, hd = v?.hand, me = v && v.mySeat >= 0 ? v.seats[v.mySeat] : null; if (!hd || !me?.cards || me.shown) return; this.peekId = this.peekId === hd.id ? -1 : hd.id; this.dockSig = ''; this.render(true); },
+        clock: () => Date.now() + this.s.skew,
+        onSeatTap: (i) => { const v = this.s.view; if (!v) return; const sv = v.seats[i]; if (!sv) { if (this.emptyAction(v, i)) this.tapEmpty(i); } else if (v.isHost && i !== v.mySeat) openHostPanel(this.s, i); },
+        emptyAction: (i) => { const v = this.s.view; return v ? this.emptyAction(v, i) : null; },
+        onOrbit: (away) => this.recenterBtn.classList.toggle('hidden', !away),
+        onLost: () => { toast('3D view stopped (graphics reset). Back to 2D.'); this.set3D(false, true); },
+      };
+      const scene = mount(el, opts);
+      this.scene = scene; this.sceneEl = el;
+      this.root.classList.add('mode3d');
+      this.view3dBtn.textContent = '2D'; this.view3dBtn.setAttribute('aria-pressed', 'true'); this.view3dBtn.setAttribute('aria-label', 'Switch to 2D view');
+      setPref3d(true);
+      if (this.s.view) scene.update(this.s.view, this.peekId === this.s.view.hand?.id);
+    } catch (e) {
+      console.warn('3D view unavailable', e);
+      this.sceneEl?.remove(); this.sceneEl = null;
+      setPref3d(false);
+      toast("3D isn't available on this device, staying in 2D.");
+    } finally {
+      this.loading3d = false; this.view3dBtn.classList.remove('busy');
+    }
   }
 
   private renderTitle(v: View) {
@@ -208,6 +299,7 @@ export class TableScreen {
     const s = this.s;
     const msg: Record<string, string> = { connecting: s.host ? 'Opening the table…' : 'Finding the table…', reconnecting: 'Reconnecting…' };
     const pill = s.net === 'reconnecting' || (s.net === 'connecting' && !!s.view);
+    if (s.net === 'reconnecting') this.reconnSince ||= Date.now(); else this.reconnSince = 0;
     this.netPill.textContent = msg[s.net] || '';
     this.netPill.classList.toggle('hidden', !pill);
     const ok = s.net === 'online', warn = s.net === 'connecting' || s.net === 'reconnecting';
@@ -215,7 +307,7 @@ export class TableScreen {
     const label = ok ? `Connected${s.host ? ' (you are dealing)' : ''}${relayAvailable ? ', relay ready' : ''}` : warn ? 'Reconnecting' : 'Disconnected';
     this.netDot.setAttribute('aria-label', label); this.netDot.title = label;
     const gateText: Record<string, [string, string]> = {
-      notfound: ['Table not found', `Nobody is dealing table ${s.code} right now. The dealer may have closed it, or their screen is locked.`],
+      notfound: ["Can't reach the host", `Their screen may be asleep. Ask them to open ${THEME.brand} (table ${s.code}). We'll keep trying in the background.`],
       kicked: ['You were removed', 'The dealer removed you from this table.'],
       replaced: ['Opened somewhere else', 'This table is open in another tab or window on this device.'],
       closed: ['Table closed', s.lastError || 'The dealer closed this table.'],
@@ -226,7 +318,7 @@ export class TableScreen {
       const waiting = s.net === 'connecting' || s.net === 'notfound';
       this.gate.replaceChildren(h('div', { class: 'panel' }, h('h2', {}, g[0]), h('p', {}, g[1]),
         h('div', { class: 'dock-row' },
-          s.net === 'notfound' ? h('button', { class: 'btn btn-ivory', onclick: () => s.guest?.wake() }, 'Try again') : null,
+          s.net === 'notfound' ? h('button', { class: 'btn btn-ivory', id: 'retry-join', onclick: () => s.guest?.retry() }, 'Retry') : null,
           !waiting || s.net === 'notfound' || !s.host ? h('button', { class: 'btn btn-ghost', onclick: () => this.onLeave() }, 'Back to lobby') : null)));
     } else if (this.gate) { this.gate.remove(); this.gate = null; }
   }
@@ -283,6 +375,8 @@ export class TableScreen {
       const ava = THEME.characters
         ? h('div', { class: 'ava char', style: { '--ava': charColor(sv.char) } as any }, h('span', { class: 'face', html: avatarSvg(sv.char, winners.has(i) ? 'happy' : sv.busted ? 'sad' : 'normal') }))
         : h('div', { class: 'ava', style: { '--ava': avatarColor(sv.pid) } as any }, initials(sv.name));
+      const look = this.looks.get(i);
+      if (look && look.pid === sv.pid) { if (look.hood) ava.classList.add('hood'); if (look.shades) ava.append(h('span', { class: 'shades', html: SHADES_SVG })); }
       if (sv.bot) ava.append(h('span', { class: 'bot-tag' }, 'BOT'));
       if (sv.isHost) ava.append(h('span', { class: 'host-tag', title: 'Dealer', html: ICON.crown }));
       if (acting && hand!.deadline) {
@@ -573,6 +667,7 @@ export class TableScreen {
   }
 
   private tickClock() {
+    if (this.reconnSince && !this.s.host && Date.now() - this.reconnSince > 10000) this.netPill.textContent = "Can't reach the host. Their screen may be asleep.";
     const v = this.s.view, bar = this.dock.querySelector('.timebar') as HTMLElement | null;
     if (!v?.hand || !bar) return;
     const hand = v.hand;
@@ -660,6 +755,180 @@ export class TableScreen {
     this.bubbles.set(seat, window.setTimeout(() => { this.bubbles.delete(seat); this.seatSig[seat] = ''; if (this.s.view) this.renderSeats(this.s.view); }, 4500));
     this.seatSig[seat] = '';
     if (this.s.view) this.renderSeats(this.s.view);
+  }
+
+  /** What tapping an empty seat does for this user, as a short label (mirrors the 2D seat buttons). */
+  private emptyAction(v: View, i: number) {
+    if (v.seats[i]) return null;
+    const anyFree = v.seats.some((x) => !x);
+    if (v.mySeat < 0 && anyFree) return 'Sit';
+    if (v.isHost && v.mySeat >= 0) return '+ Bot';
+    return null;
+  }
+
+  // ---------------- table actions (cosmetic "tells") ----------------
+  private closeTray() { this.tray?.remove(); this.tray = null; this.emoteBtn?.classList.remove('on'); }
+
+  private toggleTray() {
+    if (this.tray) { this.closeTray(); return; }
+    const v = this.s.view;
+    if (!v || v.mySeat < 0) return;
+    const tray = h('div', { class: 'emote-tray', role: 'dialog', 'aria-label': 'Table actions' });
+    tray.addEventListener('pointerdown', (e) => e.stopPropagation());
+    const send = (em: Emote, extra: { target?: number; coin?: 'btc' | 'doge' } = {}) => {
+      if (Date.now() - this.lastEmoteAt < 1500) { toast('Easy there. One move at a time.'); return; }
+      this.lastEmoteAt = Date.now();
+      this.s.send({ t: 'emote', e: em.id, ...extra });
+      this.closeTray();
+    };
+    const btn = (em: Emote) => h('button', { class: 'emote-chip', 'data-e': em.id, onclick: () => {
+      if (em.target) return this.pickTarget(tray, em, send);
+      if (em.id === 'tip') return this.pickCoin(tray, em, send);
+      send(em);
+    } }, h('span', { class: 'ei' }, em.icon), em.label);
+    const sugg = this.suggestions(v).map((id) => emoteById(id)!).filter(Boolean);
+    const groups: [string, Emote['group'][]][] = [['Chips', ['chips']], ['Cards', ['cards']], ['Table', ['table']], ['Body language', ['body']]];
+    if (THEME.characters) groups.push(['Pepe', ['pepe']]);
+    if (sugg.length) tray.append(h('div', { class: 'et-h' }, 'Right now'), h('div', { class: 'et-row' }, ...sugg.map(btn)));
+    for (const [title, gs] of groups) tray.append(h('div', { class: 'et-h' }, title), h('div', { class: 'et-row' }, ...EMOTES.filter((e) => gs.includes(e.group)).map(btn)));
+    tray.append(h('div', { class: 'et-foot' }, 'Just for show: everyone sees it, nothing changes in the hand.'));
+    this.stage.append(tray);
+    this.tray = tray;
+    this.emoteBtn.classList.add('on');
+    const away = (e: Event) => { if (!tray.isConnected) { document.removeEventListener('pointerdown', away); return; } if (!(e.target as HTMLElement).closest?.('#emote-btn')) { this.closeTray(); document.removeEventListener('pointerdown', away); } };
+    setTimeout(() => document.addEventListener('pointerdown', away), 0);
+  }
+
+  private pickTarget(tray: HTMLElement, em: Emote, send: (em: Emote, x?: { target?: number }) => void) {
+    const v = this.s.view!;
+    const opp = v.seats.map((sv, i) => ({ sv, i })).filter((x) => x.sv && x.i !== v.mySeat);
+    tray.replaceChildren(h('div', { class: 'et-h' }, `${em.icon} Stare down who?`), h('div', { class: 'et-row' },
+      ...opp.map(({ sv, i }) => h('button', { class: 'emote-chip', 'data-target': String(i), onclick: () => send(em, { target: i }) }, sv!.name)),
+      h('button', { class: 'emote-chip ghost', onclick: () => { this.closeTray(); this.toggleTray(); } }, 'Back')));
+  }
+
+  private pickCoin(tray: HTMLElement, em: Emote, send: (em: Emote, x?: { coin?: 'btc' | 'doge' }) => void) {
+    tray.replaceChildren(h('div', { class: 'et-h' }, 'Tip the dealer in…'), h('div', { class: 'et-row coins' },
+      h('button', { class: 'emote-chip coin btc', 'data-coin': 'btc', onclick: () => send(em, { coin: 'btc' }) }, h('span', { class: 'coin-ico btc' }, '₿'), 'BTC'),
+      h('button', { class: 'emote-chip coin doge', 'data-coin': 'doge', onclick: () => send(em, { coin: 'doge' }) }, h('span', { class: 'coin-ico doge' }, 'Ð'), 'DOGE'),
+      h('button', { class: 'emote-chip ghost', onclick: () => { this.closeTray(); this.toggleTray(); } }, 'Back')),
+      h('div', { class: 'et-foot' }, 'Play money: no chips leave your stack, no wallets.'));
+  }
+
+  /** Context-aware picks: what a live player might do right now. */
+  private suggestions(v: View): string[] {
+    const hand = v.hand, me = v.seats[v.mySeat], r = hand?.result;
+    const out: string[] = [];
+    if (r && me) {
+      const won = (r.payouts[v.mySeat] || 0) > 0;
+      const big = r.pots.reduce((a, p) => a + p.amount, 0) >= v.level.bb * 20;
+      if (won) out.push('restack', 'tip');
+      else if (me.hasCards && !me.folded && big) out.push('slam', 'sigh');
+      if (!r.uncontested) out.push('clap');
+    } else if (hand && hand.street !== 'done' && me) {
+      if (hand.toAct === v.mySeat) out.push(v.legal?.check ? 'knock' : 'hover', 'stare', 'recheck');
+      else if (me.folded) out.push('sip', 'phone', 'leanback');
+      else out.push('riffle', 'protector', 'recheck');
+    } else out.push('riffle', 'sip', 'stretch');
+    return [...new Set(out)].slice(0, 4);
+  }
+
+  private playEmote(m: EmoteMsg) {
+    const v = this.s.view, em = emoteById(m.e);
+    if (!v || !em) return;
+    const sv = v.seats[m.seat];
+    if (!sv) return;
+    // sunglasses / hoodie are toggles
+    let look = this.looks.get(m.seat);
+    if (!look || look.pid !== sv.pid) { look = { pid: sv.pid, shades: false, hood: false }; this.looks.set(m.seat, look); }
+    let toggled: boolean | undefined;
+    let verb = em.verb;
+    if (m.e === 'shades') { toggled = look.shades = !look.shades; verb = look.shades ? 'puts on sunglasses' : 'takes off the sunglasses'; }
+    if (m.e === 'hoodie') { toggled = look.hood = !look.hood; verb = look.hood ? 'pulls the hoodie up' : 'drops the hood'; }
+    if (m.e === 'stare') verb = `stares down ${m.target === v.mySeat ? 'you' : v.seats[m.target ?? -1]?.name || 'the table'}`;
+    if (m.e === 'tip') verb = m.coin === 'doge' ? 'tips the dealer 1 DOGE' : 'tips the dealer 1 sat';
+    const who = m.seat === v.mySeat ? 'You' : sv.name;
+    const text = `${who} ${m.seat === v.mySeat ? selfVerb(verb) : verb}`;
+    this.seatSig[m.seat] = '';
+    if (this.scene) { this.scene.emote(m.seat, m.e, text, { target: m.target, coin: m.coin, toggled }); this.render(true); return; }
+    this.render(true);
+    this.emote2d(m, em, text);
+  }
+
+  private emote2d(m: EmoteMsg, em: Emote, text: string) {
+    const v = this.s.view!, P = this.pos;
+    if (!P) return;
+    const vis = this.visual(m.seat, v), p = P.seat[vis];
+    const el = this.seatEls[m.seat];
+    const ava = el?.querySelector('.ava') as HTMLElement | null;
+    // caption bubble + icon above the seat
+    const fx = h('div', { class: 'emote-fx' }, h('span', { class: 'ei' }, em.id === 'tip' ? (m.coin === 'doge' ? 'Ð' : '₿') : em.icon), h('span', {}, text));
+    fx.style.left = p.x + 'px'; fx.style.top = p.y + 'px';
+    this.stage.append(fx);
+    fx.animate([{ opacity: 0, transform: 'translate(-50%, -40%) scale(0.8)' }, { opacity: 1, transform: 'translate(-50%, -100%) scale(1)', offset: 0.12 }, { opacity: 1, transform: 'translate(-50%, -110%)', offset: 0.85 }, { opacity: 0, transform: 'translate(-50%, -130%)' }], { duration: 2600, easing: 'ease-out' }).onfinish = () => fx.remove();
+    const K: Record<string, Keyframe[]> = {
+      nod: [{ transform: 'none' }, { transform: 'translateY(4px) rotateX(20deg)' }, { transform: 'none' }, { transform: 'translateY(4px) rotateX(20deg)' }, { transform: 'none' }],
+      headshake: [{ transform: 'none' }, { transform: 'rotate(-10deg)' }, { transform: 'rotate(10deg)' }, { transform: 'rotate(-8deg)' }, { transform: 'none' }],
+      shrug: [{ transform: 'none' }, { transform: 'translateY(-7px) rotate(-4deg)' }, { transform: 'translateY(-7px) rotate(4deg)' }, { transform: 'none' }],
+      sigh: [{ transform: 'none' }, { transform: 'scale(1.04, 0.9) translateY(3px)' }, { transform: 'none' }],
+      knock: [{ transform: 'none' }, { transform: 'translateY(4px)' }, { transform: 'none' }, { transform: 'translateY(4px)' }, { transform: 'none' }],
+      slam: [{ transform: 'none' }, { transform: 'translateY(-12px) scale(1.08)' }, { transform: 'translateY(5px) scale(0.95)' }, { transform: 'none' }],
+      clap: [{ transform: 'scale(1)' }, { transform: 'scale(1.1)' }, { transform: 'scale(1)' }, { transform: 'scale(1.1)' }, { transform: 'scale(1)' }],
+      leanback: [{ transform: 'none' }, { transform: 'scale(0.86) translateY(-6px)', offset: 0.3 }, { transform: 'scale(0.86) translateY(-6px)', offset: 0.7 }, { transform: 'none' }],
+      leanin: [{ transform: 'none' }, { transform: 'scale(1.14) translateY(5px)', offset: 0.3 }, { transform: 'scale(1.14) translateY(5px)', offset: 0.7 }, { transform: 'none' }],
+      stretch: [{ transform: 'none' }, { transform: 'scale(0.94, 1.16) translateY(-5px)' }, { transform: 'none' }],
+      drum: [{ transform: 'none' }, { transform: 'rotate(2deg)' }, { transform: 'rotate(-2deg)' }, { transform: 'rotate(2deg)' }, { transform: 'rotate(-2deg)' }, { transform: 'none' }],
+      glance: [{ transform: 'none' }, { transform: 'translateY(4px) rotate(6deg)', offset: 0.3 }, { transform: 'translateY(4px) rotate(6deg)', offset: 0.7 }, { transform: 'none' }],
+      phone: [{ transform: 'none' }, { transform: 'translateY(5px)', filter: 'brightness(1.3)', offset: 0.2 }, { transform: 'translateY(5px)', filter: 'brightness(1.3)', offset: 0.8 }, { transform: 'none' }],
+      cover: [{ transform: 'none' }, { transform: 'rotate(-5deg) scale(0.96)' }, { transform: 'none' }],
+      laser: [{ filter: 'none' }, { filter: 'drop-shadow(0 0 10px #ff2a2a) saturate(1.6)' }, { filter: 'none' }, { filter: 'drop-shadow(0 0 10px #ff2a2a) saturate(1.6)' }, { filter: 'none' }],
+      hodl: [{ transform: 'none' }, { transform: 'scale(0.9, 0.96)' }, { transform: 'none' }],
+      smug: [{ transform: 'none' }, { transform: 'rotate(-6deg)' }, { transform: 'none' }],
+      feels: [{ transform: 'none' }, { transform: 'translateY(3px) scale(0.96)' }, { transform: 'none' }],
+      stare: [{ transform: 'none' }, { transform: 'scale(1.1)', offset: 0.2 }, { transform: 'scale(1.1)', offset: 0.8 }, { transform: 'none' }],
+    };
+    const kf = K[m.e];
+    if (ava && kf) ava.animate(kf, { duration: m.e === 'leanback' || m.e === 'leanin' || m.e === 'phone' ? 1800 : 900, easing: 'ease-in-out' });
+    if ((m.e === 'smug' || m.e === 'feels') && ava) {
+      const face = ava.querySelector('.face');
+      const sv = v.seats[m.seat];
+      if (face && sv) { face.innerHTML = avatarSvg(sv.char, m.e === 'smug' ? 'happy' : 'sad'); setTimeout(() => { this.seatSig[m.seat] = ''; if (this.s.view) this.renderSeats(this.s.view); }, 2400); }
+    }
+    // chips: a little stack that riffles / restacks / flies
+    const chipsFx = ['riffle', 'restack', 'trick', 'splash', 'tip', 'hodl', 'glance'];
+    if (chipsFx.includes(m.e)) {
+      const amt = v.seats[m.seat]?.stack || 100;
+      const pile = h('div', { class: 'emote-chips' });
+      const n = m.e === 'trick' || m.e === 'tip' ? 1 : 5;
+      for (let k = 0; k < n; k++) { const c = m.e === 'tip' ? h('span', { class: 'coin-ico ' + (m.coin === 'doge' ? 'doge' : 'btc') }, m.coin === 'doge' ? 'Ð' : '₿') : chipEl(amt); c.style.setProperty('--k', String(k)); pile.append(c); }
+      const sx = p.x + (P.center.x - p.x) * 0.28, sy = p.y + (P.center.y - p.y) * 0.28;
+      pile.style.left = sx + 'px'; pile.style.top = sy + 'px';
+      this.stage.append(pile);
+      const kids = [...pile.children] as HTMLElement[];
+      let a: Animation;
+      if (m.e === 'tip' || m.e === 'splash') {
+        const tx = m.e === 'tip' ? P.center.x : P.pot.x, ty = m.e === 'tip' ? P.center.y - P.h / 2 + 10 : P.pot.y;
+        const dx = tx - sx, dy = ty - sy;
+        a = pile.animate(m.e === 'tip'
+          ? [{ transform: 'translate(-50%,-50%)' }, { transform: `translate(calc(-50% + ${dx / 2}px), calc(-50% + ${dy / 2 - 40}px)) rotateY(540deg)` }, { transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) rotateY(1080deg) scale(0.4)`, opacity: 0 }]
+          : [{ transform: 'translate(-50%,-50%)' }, { transform: `translate(calc(-50% + ${dx * 0.55}px), calc(-50% + ${dy * 0.55}px))`, offset: 0.5 }, { transform: 'translate(-50%,-50%)', opacity: 0.4 }], { duration: 1100, easing: 'ease-in-out' });
+      } else {
+        kids.forEach((c, k) => c.animate(m.e === 'trick'
+          ? [{ transform: 'translateY(0) rotateX(0)' }, { transform: 'translateY(-22px) rotateX(720deg)' }, { transform: 'translateY(0) rotateX(1440deg)' }]
+          : [{ transform: `translateY(${-k * 3}px)` }, { transform: `translate(${(k % 2 ? 8 : -8)}px, ${-k * 3 - 8}px)` }, { transform: `translateY(${-k * 3}px)` }], { duration: m.e === 'restack' ? 1000 : 600, iterations: m.e === 'riffle' ? 2 : 1, delay: k * 50, fill: 'both' }));
+        a = pile.animate([{ opacity: 1 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }], { duration: 1600 });
+      }
+      a.onfinish = () => pile.remove();
+    }
+    if (['recheck', 'hover', 'cardshuffle', 'protector'].includes(m.e)) {
+      const hole = el?.querySelector('.hole') as HTMLElement | null;
+      if (hole) hole.animate(m.e === 'cardshuffle' ? [{ transform: 'none' }, { transform: 'translateX(6px) rotate(6deg)' }, { transform: 'translateX(-6px) rotate(-6deg)' }, { transform: 'none' }]
+        : m.e === 'protector' ? [{ filter: 'none' }, { filter: 'drop-shadow(0 0 6px var(--brass-hi))' }, { filter: 'none' }]
+        : [{ transform: 'none' }, { transform: 'translateY(-6px) rotateX(35deg)' }, { transform: 'none' }], { duration: m.e === 'hover' ? 1800 : 900, iterations: 1 });
+      if (m.seat === v.mySeat) { const mc = this.dock.querySelector('.mycards') as HTMLElement | null; mc?.animate([{ transform: 'none' }, { transform: 'translateY(-5px) rotateX(30deg)' }, { transform: 'none' }], { duration: 900 }); }
+    }
+    if (m.e === 'sip' && ava) { const cup = h('div', { class: 'emote-cup' }, '🥃'); ava.append(cup); cup.animate([{ transform: 'translate(10px,10px) rotate(0)' }, { transform: 'translate(-4px,-6px) rotate(-30deg)', offset: 0.5 }, { transform: 'translate(10px,10px) rotate(0)' }], { duration: 1600 }).onfinish = () => cup.remove(); }
+    if (m.e === 'slam') this.stage.animate([{ transform: 'none' }, { transform: 'translate(2px,1px)' }, { transform: 'translate(-2px,-1px)' }, { transform: 'none' }], { duration: 300, delay: 200 });
   }
 
   // ---------------- interactions ----------------
@@ -781,3 +1050,18 @@ export class TableScreen {
     });
   }
 }
+
+const ICON_HAND = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V12"/><path d="M11 11.5v-7a1.5 1.5 0 0 1 3 0V12"/><path d="M14 6.5a1.5 1.5 0 0 1 3 0V13"/><path d="M17 9.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-1.5a6 6 0 0 1-4.6-2.2L4.4 14.6a1.5 1.5 0 0 1 2.3-1.9L8 14"/></svg>';
+const ICON_RECENTER = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>';
+const SHADES_SVG = '<svg viewBox="0 0 60 20"><rect x="3" y="3" width="23" height="13" rx="6" fill="#0c0c0e"/><rect x="34" y="3" width="23" height="13" rx="6" fill="#0c0c0e"/><rect x="24" y="6" width="12" height="3" fill="#0c0c0e"/><rect x="7" y="5" width="8" height="3" rx="1.5" fill="rgba(255,255,255,.35)"/><rect x="38" y="5" width="8" height="3" rx="1.5" fill="rgba(255,255,255,.35)"/></svg>';
+
+/** "riffles their chips" -> "riffle your chips" (for "You …"). */
+function selfVerb(verb: string) {
+  const [w, ...rest] = verb.split(' ');
+  const base = /(ch|sh|ss|x)es$/.test(w) ? w.slice(0, -2) : /s$/.test(w) ? w.slice(0, -1) : w;
+  return [base, ...rest].join(' ').replace(/\btheir\b/g, 'your').replace(/\bthey\b/g, 'you');
+}
+
+const PREF_3D = 'felt.view3d';
+function pref3d() { try { return localStorage.getItem(PREF_3D) === '1'; } catch { return false; } }
+function setPref3d(on: boolean) { try { if (on) localStorage.setItem(PREF_3D, '1'); else localStorage.removeItem(PREF_3D); } catch { /* ignore */ } }

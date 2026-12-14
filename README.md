@@ -45,9 +45,19 @@ Club themed table with sats instead of chips and a customizable avatar for every
   to hide. Handy when someone is looking over your shoulder.
 - **Show your cards.** After a hand you can show cards nobody saw (a fold, an uncontested win). They appear at
   your seat and in the hand history, and they are checked against the deck seal like any other shown hand.
+- **3D view.** A small "3D" button at the right edge switches to a three.js table seen from your own seat: felt and rail,
+  board, pot and bet chips, dealer button, every player as their avatar with name, stack, turn timer and cards, and
+  your own cards in front of you (still tap-to-peek). Drag to look around; it is only a renderer, so all controls stay
+  the same. three.js is loaded only when you switch, and phones without WebGL stay in 2D. The choice is remembered.
+- **Table actions.** The hand button next to it opens the little things players do at a live table: chip riffles,
+  restacks and tricks, a card protector, re-checking cards, knocking the table, a sip, a stare-down, sunglasses,
+  a hoodie, "nice hand", slamming the table, tipping the dealer in BTC or DOGE (and a few Pepe extras). They play
+  on that player's seat for everyone, in 2D and 3D. Purely cosmetic: no chips move and no cards are shown. The dealer's
+  browser relays them, at most one per player every 1.5 seconds.
 - **Resilient connections.** Players who lock their phone, switch apps or reload come back to the same seat; a
   connection whose ICE fails or stalls is renegotiated from scratch. A dot in the top bar shows the connection
-  state. TURN relays (Twilio) are used when configured, so phones on carrier-grade NAT can connect.
+  state. A friend joining while the dealer's phone is asleep is told so after about 8 seconds (with a Retry button)
+  instead of waiting forever; the dealer's browser re-registers the table code as soon as it is back on screen. TURN relays (Twilio) are used when configured, so phones on carrier-grade NAT can connect.
 
 ## Themes
 

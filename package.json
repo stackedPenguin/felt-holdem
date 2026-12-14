@@ -10,6 +10,7 @@
   "license": "MIT",
   "description": "Hold'em with friends: share a link, play on your phone. Peer-to-peer, no accounts.",
   "devDependencies": {
+    "@types/three": "^0.187.0",
     "typescript": "^5.9.3",
     "vite": "^6.4.6",
     "vitest": "^2.1.9"
@@ -17,7 +18,8 @@
   "dependencies": {
     "@vercel/functions": "^3.13.0",
     "peerjs": "^1.5.5",
-    "qrcode-generator": "^1.4.4"
+    "qrcode-generator": "^1.4.4",
+    "three": "^0.187.0"
   },
   "type": "module",
   "private": "true"

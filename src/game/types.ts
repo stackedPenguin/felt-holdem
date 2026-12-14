@@ -107,4 +107,5 @@ export type Intent =
   | { t: 'chat'; text: string }
   | { t: 'name'; name: string }
   | { t: 'history' }
+  | { t: 'emote'; e: string; target?: number; coin?: 'btc' | 'doge' }
   | { t: 'pong' };

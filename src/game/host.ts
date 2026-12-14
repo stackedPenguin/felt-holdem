@@ -7,13 +7,14 @@ import { sha256, randomHex } from '../lib/sha256';
 import { commitCard, sealRoot } from './verify';
 import { THEME, isAvatar, botAvatar } from '../theme';
 import { HostLink, Msg } from '../net/link';
+import { isEmote, emoteById, EMOTE_GAP_MS, type EmoteMsg } from './emotes';
 import type { ChatLine, HandSummary, Intent, SeatView, Settings, View } from './types';
 
 export const pidOf = (token: string) => sha256('felt-pid:' + token).slice(0, 16);
 const SAVE_PREFIX = 'felt.host.';
 const fmt = (n: number) => THEME.money(n);
 
-interface Client { pid: string; name: string; cid: string | null; lastChat: number; seenAt: number; char?: string }
+interface Client { pid: string; name: string; cid: string | null; lastChat: number; seenAt: number; char?: string; lastEmote?: number }
 interface HandSecrets { id: number; salts: string[]; hashes: string[] }
 
 export interface Saved {
@@ -83,6 +84,8 @@ export class HostGame {
   onCommit: (m: Msg) => void = () => {};
   onReveal: (m: Msg) => void = () => {};
   onError: (text: string) => void = () => {};
+  onEmote: (m: EmoteMsg) => void = () => {};
+  private emoteSeq = 0;
   /** Names of everyone dealt into the current hand, by seat (players may leave before it is summarised). */
   private handNames: Record<number, string> = {};
   /** Sent right after the final view of a hand, so clients check it against the board they are looking at. */
@@ -263,6 +266,25 @@ export class HostGame {
         case 'history':
           this.toPid(pid, { t: 'history', list: this.history });
           return;
+        case 'emote': {
+          // cosmetic only: seated players, known actions, one per EMOTE_GAP_MS; never touches cards or chips
+          if (seat < 0 || !isEmote(m.e) || Date.now() - (c.lastEmote || 0) < EMOTE_GAP_MS) return;
+          const em = emoteById(m.e)!;
+          let target: number | undefined;
+          if (em.target) {
+            target = Number(m.target);
+            if (!Number.isInteger(target) || target === seat || !this.table.s.seats[target]) return;
+          }
+          c.lastEmote = Date.now();
+          const out: EmoteMsg = { t: 'emote', n: ++this.emoteSeq, seat, e: em.id, ...(target !== undefined ? { target } : {}) };
+          if (em.id === 'tip') {
+            const coin = m.coin === 'doge' ? 'doge' : 'btc';
+            out.coin = coin;
+            this.push({ kind: 'system', name: '', text: coin === 'doge' ? `${c.name} tipped the dealer 1 DOGE 🐕` : `${c.name} tipped the dealer 1 sat ₿` });
+          }
+          for (const cl of this.clients.values()) this.toPid(cl.pid, out);
+          return;
+        }
         default:
           return;
       }
@@ -514,6 +536,7 @@ export class HostGame {
       else if (m.t === 'commit') this.onCommit(m);
       else if (m.t === 'reveal' || m.t === 'showopen') this.onReveal(m);
       else if (m.t === 'error') this.onError(m.text);
+      else if (m.t === 'emote') this.onEmote(m as EmoteMsg);
       return;
     }
     this.link.send(c.cid, m);

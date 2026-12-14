@@ -4,11 +4,12 @@ import type { Card } from '../engine/cards';
 import { Opening, dealOrder, sealRoot, verifyMine, verifyReveal } from './verify';
 import { sha256, randomHex } from '../lib/sha256';
 import { GuestLink, Msg } from '../net/link';
+import type { EmoteMsg } from './emotes';
 import { HostGame, loadSaved, pidOf } from './host';
 import type { ChatLine, HandSummary, Intent, Settings, View } from './types';
 
 export type NetState = 'connecting' | 'online' | 'reconnecting' | 'notfound' | 'closed' | 'kicked' | 'replaced';
-export type Change = 'view' | 'chat' | 'history' | 'net' | 'verify' | 'error';
+export type Change = 'view' | 'chat' | 'history' | 'net' | 'verify' | 'error' | 'emote';
 
 export function myToken(): string {
   let t = '';
@@ -41,6 +42,8 @@ export class Session {
   skew = 0;
   commits = new Map<number, Commit>();
   lastError = '';
+  /** Most recent table action (cosmetic), for the 'emote' change. */
+  lastEmote: EmoteMsg | null = null;
   private listeners = new Set<(c: Change) => void>();
   private wantSeat = false;
 
@@ -67,6 +70,7 @@ export class Session {
     h.onCommit = (m) => this.onCommit(m);
     h.onReveal = (m) => this.onReveal(m);
     h.onError = (t) => this.error(t);
+    h.onEmote = (m) => this.gotEmote(m);
     this.chat = [...h.chat];
     h.link.onStatus = (s) => {
       this.net = s === 'online' ? 'online' : s === 'connecting' ? (this.net === 'online' ? 'reconnecting' : 'connecting') : 'closed';
@@ -109,11 +113,14 @@ export class Session {
       case 'reveal': this.onReveal(m); break;
       case 'showopen': this.onReveal(m); break;
       case 'error': this.error(m.text); break;
+      case 'emote': this.gotEmote(m as EmoteMsg); break;
       case 'kicked': this.net = 'kicked'; this.guest?.close(); this.emit('net'); break;
       case 'replaced': this.net = 'replaced'; this.guest?.close(); this.emit('net'); break;
       case 'closed': this.net = 'closed'; this.guest?.close(); this.emit('net'); break;
     }
   }
+
+  private gotEmote(m: EmoteMsg) { this.lastEmote = m; this.emit('emote'); }
 
   private error(t: string) { this.lastError = t; this.emit('error'); }
 
