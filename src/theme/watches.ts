@@ -127,13 +127,18 @@ function needle(deg: number, len: number, tail: number, w: number, color: string
 }
 
 // ---------------------------------------------------------------- Oyster-style case pieces (Submariner, Daytona)
-function rolexLugs(p: string, top = 12.5) {
-  const lug = (flip: boolean) => {
-    const y = (v: number) => (flip ? 100 - v : v);
-    return `<path d="M31.6 ${y(32)}L32.6 ${y(top + 2.2)}Q32.9 ${y(top)} 35.2 ${y(top)}L64.8 ${y(top)}Q67.1 ${y(top)} 67.4 ${y(top + 2.2)}L68.4 ${y(32)}Z" fill="url(#${p}cs)" stroke="#5f666d" stroke-width="0.3"/>` +
-      `<path d="M33.6 ${y(top + 1.6)}L33 ${y(26)}M66.4 ${y(top + 1.6)}L67 ${y(26)}" stroke="#ffffff" stroke-opacity="0.7" stroke-width="0.5"/>`;
-  };
-  return lug(false) + lug(true);
+function rolexLugs(p: string, top = 12.6) {
+  // two separate horns per end; the bracelet's end link sits between them
+  let t = '';
+  for (const flip of [false, true]) {
+    const y = (v: number) => n2(flip ? 100 - v : v);
+    for (const sx of [1, -1]) {
+      const x = (v: number) => n2(sx > 0 ? v : 100 - v);
+      t += `<path d="M${x(27.4)} ${y(32)}L${x(28.6)} ${y(top + 2)}Q${x(29)} ${y(top)} ${x(31)} ${y(top)}L${x(33.8)} ${y(top)}Q${x(34.8)} ${y(top)} ${x(34.9)} ${y(top + 1)}L${x(35.4)} ${y(24)}Z" fill="url(#${p}cs)" stroke="#5f666d" stroke-width="0.3"/>`;
+      t += `<path d="M${x(29.8)} ${y(top + 1.5)}L${x(29.2)} ${y(27)}" stroke="#ffffff" stroke-opacity="0.75" stroke-width="0.55"/>`;
+    }
+  }
+  return t;
 }
 function crown(p: string, x: number, h: number, w: number, cy = C) {
   let s = `<rect x="${x}" y="${n2(cy - h / 2)}" width="${w}" height="${h}" rx="0.9" fill="url(#${p}po)" stroke="#5f666d" stroke-width="0.3"/>`;
@@ -282,10 +287,10 @@ function daytona(mini: boolean) {
   const TW = '#e8e8e4';
   const fine = [...range(400, 200, -20), ...range(190, 100, -10), ...range(95, 60, -5)];
   s += path(tachTicks(fine, 29.6, 28.2), TW, 0.32);
-  const nums = [400, 300, 240, 200, 180, 150, 120, 100, 90, 80, 70, 60];
+  const nums = [400, 300, 240, 200, 160, 140, 120, 100, 90, 80, 70, 60];
   s += path(tachTicks(nums, 29.6, 27.6), TW, 0.5);
-  for (const v of nums) { if (v === 60) continue; const [x, y] = pol(25.9, tachDeg(v)); s += digits(String(v), x, y, 2.4, tachDeg(v), TW, 0.42); }
-  { const [x, y] = pol(25.9, 0); s += digits('60', x, y, 2.4, 0, TW, 0.42); }
+  for (const v of nums) { if (v === 60) continue; const [x, y] = pol(25.9, tachDeg(v)); s += digits(String(v), x, y, 2.2, tachDeg(v), TW, 0.4); }
+  { const [x, y] = pol(25.9, 0); s += digits('60', x, y, 2.2, 0, TW, 0.4); }
   // inner steel lip + dial
   s += circ(C, C, 24.4, '#c9cdd1');
   s += circ(C, C, 23.9, `url(#${p}dl)`);
@@ -373,8 +378,8 @@ function journe(mini: boolean) {
   // hour/minute chapter: gold minute track + numerals
   s += circ(hx, hy, 18.2, '#16367f', ` stroke="${GOLD}" stroke-width="0.35"`);
   s += circ(hx, hy, 16.6, 'none', ` stroke="${GOLD}" stroke-width="0.25"`);
-  s += path(tickD(60, 18.2, 16.6), GOLD, 0.22);
-  s += path(tickD(12, 18.2, 16.0), GOLD, 0.5);
+  s += path(tickD(60, 18.2, 16.6, (i) => i % 5 !== 0, hx, hy), GOLD, 0.22);
+  s += path(tickD(12, 18.2, 15.9, () => true, hx, hy), GOLD, 0.55);
   for (let h = 1; h <= 12; h++) {
     if (h === 7 || h === 8) continue; // covered by the seconds sub-dial
     const [x, y] = pol(13.7, h * 30, hx, hy);
@@ -389,7 +394,7 @@ function journe(mini: boolean) {
   s += needle(200, 7.6, 2.4, 0.4, GOLD, sx, sy) + circ(sx, sy, 0.7, GOLD);
   // slender gold hands
   const jh = (deg: number, len: number, w: number) =>
-    `<g transform="${rot(deg, hx, hy)}"><path d="M${hx} ${n2(hy + 2.6)}L${n2(hx - w / 2)} ${n2(hy - len * 0.55)}L${hx} ${n2(hy - len)}L${n2(hx + w / 2)} ${n2(hy - len * 0.55)}Z" fill="${GOLD}" stroke="#8a6a2c" stroke-width="0.2" stroke-linejoin="round"/>${circ(hx, hy - len * 0.18, w * 0.5, 'none', ` stroke="${GOLD}" stroke-width="0.45"`)}</g>`;
+    `<g transform="${rot(deg, hx, hy)}"><path d="M${n2(hx - 0.35)} ${n2(hy + 2.8)}L${n2(hx - 0.35)} ${n2(hy - len * 0.25)}L${n2(hx - w / 2)} ${n2(hy - len * 0.62)}L${hx} ${n2(hy - len)}L${n2(hx + w / 2)} ${n2(hy - len * 0.62)}L${n2(hx + 0.35)} ${n2(hy - len * 0.25)}L${n2(hx + 0.35)} ${n2(hy + 2.8)}Z" fill="${GOLD}" stroke="#8a6a2c" stroke-width="0.2" stroke-linejoin="round"/></g>`;
   s += jh(H10, 10.6, 2.3) + jh(M10, 16.2, 1.8);
   s += circ(hx, hy, 1.1, GOLD, ' stroke="#8a6a2c" stroke-width="0.2"');
   s += circ(C, C, 27.2, `url(#${p}gl)`);
@@ -411,22 +416,26 @@ function roundOct(cx: number, cy: number, hw: number, hh: number, c: number, r: 
 }
 function nautilus(mini: boolean) {
   const p = mini ? 'w-nautilus-m-' : 'w-nautilus-f-';
+  const dialD = roundOct(C, C, 23.3, 22.5, 11.4, 7.4);
   let d = metalDefs(p) +
-    rg(p + 'dl', [[0, '#5a7aa6'], [0.45, '#2f4d78'], [0.85, '#182c4a'], [1, '#0f1d33']], 0.5, 0.45, 0.62) +
+    rg(p + 'dl', [[0, '#5d7eab'], [0.45, '#2f4d78'], [0.85, '#182c4a'], [1, '#0f1d33']], 0.5, 0.45, 0.62) +
     lg(p + 'bz', [[0, '#9aa1a8'], [0.15, '#dfe3e6'], [0.3, '#b8bec4'], [0.5, '#eceff1'], [0.7, '#b3b9bf'], [0.85, '#dde1e4'], [1, '#8d949b']], 0, 0, 0, 1) +
-    `<clipPath id="${p}dc"><circle cx="50" cy="50" r="22.4"/></clipPath>`;
+    `<clipPath id="${p}dc"><path d="${dialD}"/></clipPath>`;
   let s = '';
-  const caseD = `M30 22Q34 15.5 37 14.5L63 14.5Q66 15.5 70 22Q76.5 27 78.5 36L78.5 64Q76.5 73 70 78Q66 84.5 63 85.5L37 85.5Q34 84.5 30 78Q23.5 73 21.5 64L21.5 36Q23.5 27 30 22Z`;
+  const caseD = roundOct(C, C, 30.6, 29.6, 14.4, 9.2);
+  // the "ears": hinge lobes of the case flank at 3 and 9
+  const ears = `<path d="M21.6 37.4C17.6 38.4 15.2 41.4 15.2 45L15.2 55C15.2 58.6 17.6 61.6 21.6 62.6Z" fill="url(#${p}cs)" stroke="#5f666d" stroke-width="0.35"/>` +
+    `<path d="M78.4 37.4C82.4 38.4 84.8 41.4 84.8 45L84.8 55C84.8 58.6 82.4 61.6 78.4 62.6Z" fill="url(#${p}cs)" stroke="#5f666d" stroke-width="0.35"/>`;
   if (mini) {
-    s += `<path d="M34 -1L66 -1L67 20L33 20Z M33 80L67 80L66 101L34 101Z" fill="url(#${p}br)"/>`;
-    s += `<path d="M47 0V20M53 0V20M47 80V100M53 80V100" stroke="#f4f6f8" stroke-width="1.6"/>`;
+    s += `<path d="M34 -1L66 -1L66.5 24L33.5 24Z M33.5 76L66.5 76L66 101L34 101Z" fill="url(#${p}br)"/>`;
+    s += `<path d="M46.5 0V24M53.5 0V24M46.5 76V100M53.5 76V100" stroke="#5f666d" stroke-width="1.3"/>`;
+    s += ears + `<rect x="83" y="46" width="5" height="8" rx="1.5" fill="url(#${p}po)"/>`;
     s += `<path d="${caseD}" fill="url(#${p}cs)"/>`;
-    s += `<rect x="13.5" y="42" width="10" height="16" rx="4" fill="url(#${p}cs)"/><rect x="76.5" y="42" width="10" height="16" rx="4" fill="url(#${p}cs)"/>`;
-    s += `<path d="${roundOct(C, C, 28.5, 27, 9, 6)}" fill="url(#${p}bz)"/>`;
-    s += circ(C, C, 22.5, `url(#${p}dl)`);
-    let st = ''; for (let y = 31; y < 70; y += 4) st += `M30 ${y}H70`;
-    s += `<g clip-path="url(#${p}dc)">${path(st, '#000', 1.2, ' stroke-opacity="0.25"')}</g>`;
-    s += bar(0, 20, 7, 3.4, '#f0f2f4') + bar(180, 20, 7, 3.4, '#f0f2f4') + bar(270, 20, 7, 3.4, '#f0f2f4');
+    s += `<path d="${roundOct(C, C, 28.6, 27.6, 13.4, 8.4)}" fill="url(#${p}bz)"/>`;
+    s += `<path d="${dialD}" fill="url(#${p}dl)"/>`;
+    let st = ''; for (let y = 30; y < 72; y += 3.6) st += `M25 ${y}H75`;
+    s += `<g clip-path="url(#${p}dc)">${path(st, '#000', 1.3, ' stroke-opacity="0.3"')}</g>`;
+    s += bar(0, 20.5, 7, 3.6, '#f0f2f4') + bar(180, 20.5, 7, 3.6, '#f0f2f4') + bar(270, 20.5, 7, 3.6, '#f0f2f4');
     s += batonHand(H10, 12, 3.8, 2, '#f0f2f4', 'none', 0) + batonHand(M10, 18, 3, 2, '#f0f2f4', 'none', 0);
     return wrap(`<defs>${d}</defs>${s}`);
   }
@@ -436,27 +445,24 @@ function nautilus(mini: boolean) {
     { w: 0.2, fill: `url(#${p}po)`, split: 2 },
     { w: 0.4, fill: `url(#${p}br)` },
   ];
-  s += bracelet(22, -2, 33, 29.5, 6.4, cols, 0.7) + bracelet(78, 102, 33, 29.5, 6.4, cols, 0.7);
+  s += bracelet(26, -2, 33, 29.5, 6.4, cols, 0.7) + bracelet(74, 102, 33, 29.5, 6.4, cols, 0.7);
+  // ears + crown tucked against the right ear
+  s += `<rect x="83.6" y="46.4" width="4.4" height="7.2" rx="1.2" fill="url(#${p}po)" stroke="#5f666d" stroke-width="0.3"/>`;
+  for (let i = 1; i < 5; i++) s += `<path d="M84.2 ${n2(46.4 + i * 1.44)}H87.6" stroke="#6b737a" stroke-width="0.3"/>`;
+  s += ears;
+  s += `<path d="M17 44.5L17 55.5M83 44.5L83 55.5" stroke="#ffffff" stroke-opacity="0.7" stroke-width="0.6"/>`;
   // case body
   s += `<path d="${caseD}" fill="url(#${p}cs)" stroke="#5f666d" stroke-width="0.35"/>`;
-  // ears / hinges at 3 and 9, crown tucked in right ear
-  for (const side of [-1, 1]) {
-    const x = side < 0 ? 14 : 76.6;
-    s += `<rect x="${x}" y="42.2" width="9.4" height="15.6" rx="4" fill="url(#${p}cs)" stroke="#5f666d" stroke-width="0.35"/>`;
-    s += `<rect x="${x + 1.2}" y="43.6" width="7" height="12.8" rx="3" fill="url(#${p}br)"/>`;
-  }
-  s += `<rect x="85" y="46.3" width="3.4" height="7.4" rx="1" fill="url(#${p}po)" stroke="#5f666d" stroke-width="0.3"/>`;
-  // porthole bezel: satin top, polished bevels
-  s += `<path d="${roundOct(C, C, 29.4, 27.8, 9.4, 6.4)}" fill="url(#${p}po)" stroke="#5f666d" stroke-width="0.35"/>`;
-  s += `<path d="${roundOct(C, C, 28.4, 26.8, 9, 6)}" fill="url(#${p}bz)"/>`;
-  s += `<path d="${roundOct(C, C, 24.6, 24, 7.6, 5)}" fill="url(#${p}po)"/>`;
-  s += circ(C, C, 23.2, '#1a2c46');
+  // porthole bezel: horizontally satin-brushed top, polished bevels
+  s += `<path d="${roundOct(C, C, 29.4, 28.4, 13.8, 8.8)}" fill="url(#${p}po)" stroke="#6a7178" stroke-width="0.3"/>`;
+  s += `<path d="${roundOct(C, C, 28.5, 27.5, 13.4, 8.4)}" fill="url(#${p}bz)"/>`;
+  s += `<path d="${roundOct(C, C, 24.4, 23.6, 11.8, 7.6)}" fill="url(#${p}po)" stroke="#8d949b" stroke-width="0.25"/>`;
   // dial with horizontal embossed bands
-  s += circ(C, C, 22.4, `url(#${p}dl)`);
+  s += `<path d="${dialD}" fill="url(#${p}dl)"/>`;
   let lines = '', hi = '';
-  for (let y = 27.9; y < 73; y += 1.3) { lines += `M27 ${n2(y)}H73`; hi += `M27 ${n2(y + 0.45)}H73`; }
+  for (let y = 27.9; y < 73; y += 1.3) { lines += `M26 ${n2(y)}H74`; hi += `M26 ${n2(y + 0.45)}H74`; }
   s += `<g clip-path="url(#${p}dc)">${path(lines, '#05101f', 0.45, ' stroke-opacity="0.55"')}${path(hi, '#c4d6f0', 0.25, ' stroke-opacity="0.22"')}</g>`;
-  s += path(tickD(60, 22.2, 21.2), '#e9eef5', 0.25);
+  s += path(tickD(60, 21.9, 21.0), '#e9eef5', 0.25);
   // applied batons (date at 3)
   for (let h = 0; h < 12; h++) { if (h === 3) continue; s += bar(h * 30, 20.4, h === 0 ? 6.2 : 5.6, h === 0 ? 2.1 : 1.75, LUME, WG, 0.5, C, C, 0.3); }
   s += `<rect x="64.2" y="48" width="4.4" height="4" fill="#ffffff" stroke="${WG}" stroke-width="0.4"/>` + digits('13', 66.4, 50, 2.4, 0, '#151515', 0.4);
@@ -464,7 +470,7 @@ function nautilus(mini: boolean) {
   s += batonHand(M10, 19.6, 2.0, 2, WG, '#8d959c', 0.3, LUME, C, C, 1.2);
   s += needle(214, 20.4, 5, 0.42, WG, C, C, circ(C, C - 17.2, 0.75, LUME));
   s += circ(C, C, 1.15, WG, ' stroke="#8d959c" stroke-width="0.3"');
-  s += circ(C, C, 22.4, `url(#${p}gl)`);
+  s += `<path d="${dialD}" fill="url(#${p}gl)"/>`;
   return wrap(`<defs>${d}</defs>${s}`);
 }
 
@@ -573,11 +579,11 @@ function speedmaster(mini: boolean) {
     s += batonHand(H10, 12.5, 3.6, 2, '#f4f4f0', 'none', 0) + batonHand(M10, 20, 3, 2, '#f4f4f0', 'none', 0);
     return wrap(`<defs>${d}</defs>${s}`);
   }
-  s += bracelet(30, -2, 28.5, 27, 5.2, [
-    { w: 0.34, fill: `url(#${p}br)` }, { w: 0.08, fill: `url(#${p}po)` }, { w: 0.16, fill: `url(#${p}br)` }, { w: 0.08, fill: `url(#${p}po)` }, { w: 0.34, fill: `url(#${p}br)` },
-  ], 0.5) + bracelet(70, 102, 28.5, 27, 5.2, [
-    { w: 0.34, fill: `url(#${p}br)` }, { w: 0.08, fill: `url(#${p}po)` }, { w: 0.16, fill: `url(#${p}br)` }, { w: 0.08, fill: `url(#${p}po)` }, { w: 0.34, fill: `url(#${p}br)` },
-  ], 0.5);
+  const sCols: Col[] = [
+    { w: 0.31, fill: `url(#${p}br)` }, { w: 0.12, fill: `url(#${p}po)`, taper: 1 }, { w: 0.14, fill: `url(#${p}br)` },
+    { w: 0.12, fill: `url(#${p}po)`, taper: 1 }, { w: 0.31, fill: `url(#${p}br)` },
+  ];
+  s += bracelet(30, -2, 28.5, 27, 5.2, sCols, 0.45, '#2a2e33', 2.6) + bracelet(70, 102, 28.5, 27, 5.2, sCols, 0.45, '#2a2e33', 2.6);
   s += lugs();
   // pushers at 2 and 4, crown at 3 sitting between the guards
   for (const a of [57, 123]) {
@@ -595,8 +601,8 @@ function speedmaster(mini: boolean) {
   s += path(tachTicks(fine, 29.9, 28.7), TW, 0.28);
   const nums = [500, 400, 300, 250, 200, 170, 150, 130, 110, 100, 90, 80, 70];
   s += path(tachTicks([...nums, 60], 29.9, 28), TW, 0.5);
-  for (const v of nums) { const [x, y] = pol(26.5, tachDeg(v)); s += digits(String(v), x, y, 2.05, tachDeg(v), TW, 0.38); }
-  { const [x, y] = pol(26.5, 0); s += digits('60', x, y, 2.05, 0, TW, 0.38); }
+  for (const v of nums) { const [x, y] = pol(26.5, tachDeg(v) + (v === 500 ? -1.6 : v === 400 ? 1.6 : 0)); s += digits(String(v), x, y, 1.85, tachDeg(v) + (v === 500 ? -1.5 : v === 400 ? 1.5 : 0), TW, 0.36); }
+  { const [x, y] = pol(26.5, 0); s += digits('60', x, y, 1.85, 0, TW, 0.36); }
   { const [x, y] = pol(28.4, tachDeg(90)); s += circ(x, y, 0.55, TW); }
   // stepped black dial
   s += circ(C, C, 24.6, '#2a2b2d');
