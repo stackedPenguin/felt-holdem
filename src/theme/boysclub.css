@@ -102,3 +102,14 @@
 .cz-opt { appearance: none; border: 2px solid transparent; background: rgba(0,0,0,0.25); border-radius: 14px; padding: 6px 2px; display: grid; justify-items: center; gap: 3px; }
 .cz-opt[aria-checked='true'] { border-color: #f7931a; background: rgba(247,147,26,0.12); }
 .cz-opt .char-name { font-size: 11px; text-align: center; line-height: 1.2; }
+
+/* face-down cards tuck behind the avatar's shoulder so the character's face and outfit stay visible */
+.theme-boysclub .seat .ava { z-index: 2; }
+.theme-boysclub .seat .hole:not(.up) { top: 6px; left: calc(50% + 12px); z-index: 1; --card-w: 24px; }
+.theme-boysclub .seat .hole:not(.up) .card:nth-child(1) { transform: rotate(10deg) translateX(4px); }
+.theme-boysclub .seat .hole:not(.up) .card:nth-child(2) { transform: rotate(22deg) translateX(-6px) translateY(2px); }
+.theme-boysclub .seat .hole.up { top: -44px; }
+@media (min-width: 900px) and (min-height: 600px) {
+  .theme-boysclub .seat .hole:not(.up) { --card-w: 28px; left: calc(50% + 16px); }
+  .theme-boysclub .seat .hole.up { top: -48px; }
+}

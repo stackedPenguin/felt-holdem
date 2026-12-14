@@ -129,6 +129,52 @@ function wolfHead(ex: Expr) {
   return s;
 }
 
+// Carnivore: a thick-cut seared rib steak seen from above, showing the cut's shape: a big round "eye", the cap
+// curling around it behind a fat seam, a tapering tail, the bone-side notch, fat rim, marbling and grill marks.
+const MEAT = '#a3402a', CAP = '#c9643c', CRUST = '#5e2412', FAT = '#f3e0bd', FAT_S = '#d6a064';
+const STEAK = 'M13 56 C11 38 27 26 47 26 C64 25 81 30 89 43 C96 53 94 65 89 73 C85 80 81 90 72 90 C66 89 62 82 58 78 C52 74 46 76 40 80 C32 86 19 83 14 72 C12 67 13 62 13 56 Z';
+const INNER = 'translate(51 55) scale(0.87) translate(-51 -55)';
+function steakHead(ex: Expr) {
+  let s = `<g transform="translate(50 56) scale(0.88) translate(-50 -56)">`;
+  s += `<defs><clipPath id="cv-meat"><path d="${STEAK}" transform="${INNER}"/></clipPath></defs>`;
+  // thick-cut side wall, then the fat rim on top
+  s += `<path d="${STEAK}" transform="translate(0 5)" fill="${CRUST}" ${stroke()}/>`;
+  s += `<path d="M16 76 C24 86 34 86 40 84" transform="translate(0 2)" fill="none" stroke="${FAT_S}" stroke-width="1.6" opacity="0.7"/>`;
+  s += `<path d="${STEAK}" fill="${FAT}" ${stroke()}/>`;
+  s += `<path d="${STEAK}" fill="none" stroke="${FAT_S}" stroke-width="2.6" opacity="0.6" transform="translate(51 55) scale(0.935) translate(-51 -55)"/>`;
+  // seared meat
+  s += `<path d="${STEAK}" transform="${INNER}" fill="${MEAT}" stroke="${CRUST}" stroke-width="1.4"/>`;
+  s += `<g clip-path="url(#cv-meat)">`;
+  // the cap wraps the top and right of the eye, behind a fat seam
+  const seam = 'M14 50 C22 37 40 33 56 34 C72 35 82 44 84 56 C85 64 82 72 76 80';
+  s += `<path d="${seam} L100 100 L100 0 L0 0 L0 50 Z" fill="${CAP}"/>`;
+  s += `<path d="${seam}" fill="none" stroke="${FAT}" stroke-width="4.6" stroke-linecap="round"/>`;
+  s += `<path d="M24 38 C36 31 54 29 70 33 M86 50 C88 58 87 66 83 72" fill="none" stroke="${FAT}" stroke-width="1.2" opacity="0.65" stroke-linecap="round"/>`;
+  // marbling through the eye
+  s += `<g fill="none" stroke="${FAT}" stroke-linecap="round" opacity="0.8">`;
+  s += `<path d="M18 62 c3 -2 6 1 9 -1 s5 -3 8 0" stroke-width="1.4"/><path d="M60 74 c2 -2 4 0 6 -1" stroke-width="1.2"/>`;
+  s += `<path d="M22 72 c3 1 5 -1 8 0" stroke-width="1.1"/><path d="M44 76 c2 -1 4 0 6 -1" stroke-width="1"/><path d="M70 62 c1 2 0 4 1 6" stroke-width="1.1"/>`;
+  s += `<path d="M28 54 l2.5 -1 M68 52 l2 1.5 M36 69 l2 -1 M54 70 l2 1 M78 46 l1.5 2" stroke-width="1.5"/>`;
+  // fine flecks: this cut is all about the marbling
+  const fl = [[20, 56], [24, 66], [30, 76], [42, 72], [50, 80], [56, 68], [64, 70], [70, 58], [74, 66], [26, 60], [46, 44], [34, 44], [62, 42], [52, 40], [18, 68], [66, 78], [40, 64], [58, 62]];
+  s += `<path d="${fl.map(([x, y], i) => `M${x} ${y} l${1 + (i % 3)} ${(i % 2 ? -1 : 1) * 0.8}`).join(' ')}" stroke-width="1.1" opacity="0.85"/></g>`;
+  // grill marks: bold one way, faint crosshatch
+  s += `<g stroke="#2a110a" stroke-width="4.2" stroke-linecap="round" opacity="0.55">`;
+  for (const x of [4, 22, 40, 58, 76]) s += `<path d="M${x} 94 L${x + 26} 18"/>`;
+  s += `</g><g stroke="#2a110a" stroke-width="2.8" stroke-linecap="round" opacity="0.26">`;
+  for (const x of [-6, 16, 38, 60]) s += `<path d="M${x} 28 L${x + 48} 94"/>`;
+  s += `</g></g>`;
+  s += `<path d="M24 42 C30 36 38 33 46 32" fill="none" stroke="#ffd2a0" stroke-width="1.6" stroke-linecap="round" opacity="0.5"/></g>`;
+  // face: eyes on the eye of the steak, the fat kernel for a nose
+  s += eye(37, 51, MEAT, ex, 'l', { bump: 9.5, ball: 7.6, look: 2, lidL: 186, lidR: -6 });
+  s += eye(60, 51, MEAT, ex, 'r', { bump: 9.5, ball: 7.6, look: 2, lidL: 186, lidR: -6 });
+  s += `<path d="M45 62 C45 58 53 58 53 62 C53 65 49 66 47.5 65.6 C46 65.2 45 64 45 62 Z" fill="${FAT}" stroke="${FAT_S}" stroke-width="1"/>`;
+  if (ex === 'happy') s += `<path d="M33 67 C38 80 62 80 67 66 Z" fill="#3a1410" ${stroke()}/><path d="M41 74 C46 77 54 77 59 73 C56 78 44 78 41 74 Z" fill="#e57d7d"/>`;
+  else if (ex === 'sad') s += `<path d="M37 76 C43 70 57 70 63 76" fill="none" ${stroke()}/>`;
+  else s += `<path d="M33 69 C40 77 58 77 67 67" fill="none" ${stroke()}/><path d="M65 64 L69 69" ${stroke(2)}/>`;
+  return s;
+}
+
 export const BASES: BaseDef[] = [
   { id: 'pepe', name: 'Classic Pepe', group: 'Pepe', color: PEPE, bg: '#1f3354', shirt: '#3f73d6', expr: 'normal', a: FROG_A, head: (e) => frogHead(PEPE, PEPE_D, LIPS, e) },
   { id: 'smug', name: 'Smug Pepe', group: 'Pepe', color: PEPE, bg: '#3b2350', shirt: '#2c2c3a', expr: 'smug', a: FROG_A, head: (e) => frogHead(PEPE, PEPE_D, LIPS, e) },
@@ -138,6 +184,7 @@ export const BASES: BaseDef[] = [
   { id: 'rare', name: 'Rare Pepe', group: 'Pepe', color: '#e6bd3a', bg: '#2a1f45', shirt: '#7b3fc4', expr: 'normal', a: FROG_A, head: (e) => frogHead('#e6bd3a', '#b8901f', '#c2452f', e, true) },
   { id: 'brett', name: 'Brett', group: 'Crew', color: BRETT, bg: '#4a2a12', shirt: '#e8473a', expr: 'normal', a: { eyeL: [36, 46], eyeR: [64, 46], ball: 9, top: 22, half: 32, chin: 85 }, head: brettHead },
   { id: 'andy', name: 'Andy', group: 'Crew', color: ANDY, bg: '#1d2f4a', shirt: '#3aa167', expr: 'normal', a: { eyeL: [39, 41], eyeR: [61, 41], ball: 8, top: 22, half: 26, chin: 84 }, head: andyHead },
+  { id: 'carnivore', name: 'Carnivore', group: 'Crew', color: '#a8432a', bg: '#1f2a33', shirt: '#33577d', expr: 'normal', a: { eyeL: [37, 51], eyeR: [60, 51], ball: 7.6, top: 31, half: 31, chin: 86 }, head: steakHead },
   { id: 'landwolf', name: 'Landwolf', group: 'Crew', color: WOLF, bg: '#3a1f2c', shirt: '#c9302c', expr: 'normal', a: { eyeL: [38, 45], eyeR: [62, 45], ball: 7.5, top: 28, half: 30, chin: 80 }, head: wolfHead },
 ];
 

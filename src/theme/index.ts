@@ -73,7 +73,7 @@ const boysclub: Theme = {
   botNames: [
     { name: 'Pepe', base: 'pepe' }, { name: 'Brett', base: 'brett' }, { name: 'Smug Pepe', base: 'smug' }, { name: 'Andy', base: 'andy' },
     { name: 'Rare Pepe', base: 'rare' }, { name: 'Landwolf', base: 'landwolf' }, { name: 'Comfy Pepe', base: 'comfy' }, { name: 'Laser Pepe', base: 'btc' },
-    { name: 'Feels Pepe', base: 'feels' },
+    { name: 'Feels Pepe', base: 'feels' }, { name: 'Carnivore', base: 'carnivore' },
   ],
 };
 
