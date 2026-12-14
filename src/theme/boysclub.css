@@ -17,7 +17,7 @@
 }
 .theme-boysclub body { background: var(--walnut); }
 .theme-boysclub .room { background: radial-gradient(120% 80% at 50% 40%, #233a1f 0%, #10170f 70%); }
-.theme-boysclub .wordmark { font-size: clamp(54px, 15.5vw, 86px); line-height: 0.95; color: #6cc04a; -webkit-text-stroke: 2px #15130d; text-shadow: 0 5px 0 #15130d, 0 6px 24px rgba(247,147,26,0.35); letter-spacing: 0.01em; max-width: 7ch; }
+.theme-boysclub .wordmark { font-size: clamp(44px, 13vw, 86px); line-height: 0.95; color: #6cc04a; -webkit-text-stroke: 2px #15130d; text-shadow: 0 5px 0 #15130d, 0 6px 24px rgba(247,147,26,0.35); letter-spacing: 0.01em; max-width: 7ch; }
 .theme-boysclub .sheet h2, .theme-boysclub .section-head h2, .theme-boysclub .gate h2 { letter-spacing: 0.02em; }
 .theme-boysclub .topbar .title b { letter-spacing: 0.03em; }
 .theme-boysclub .btn-brass { background: linear-gradient(180deg, #ffad42, #f7931a); color: #15130d; }
@@ -69,8 +69,8 @@
 .theme-boysclub .raise-amt { font-family: var(--ui); font-weight: 800; color: #ffc061; }
 
 /* home */
-.hero-crew { position: absolute; right: 0; top: 4px; display: flex; flex-wrap: wrap; width: 132px; gap: 4px; justify-content: flex-end; pointer-events: none; }
-.crew-face { width: 62px; height: 62px; border-radius: 50%; overflow: hidden; box-shadow: 0 0 0 3px #15130d, 0 0 0 5px #f7931a; animation: fanIn 0.7s cubic-bezier(0.2, 0.9, 0.25, 1.15) both; --rot: 0deg; }
+.hero-crew { position: absolute; right: 0; top: 4px; display: flex; flex-wrap: wrap; width: 116px; gap: 4px; justify-content: flex-end; pointer-events: none; }
+.crew-face { width: 54px; height: 54px; border-radius: 50%; overflow: hidden; box-shadow: 0 0 0 3px #15130d, 0 0 0 5px #f7931a; animation: fanIn 0.7s cubic-bezier(0.2, 0.9, 0.25, 1.15) both; --rot: 0deg; }
 .crew-face:nth-child(2) { animation-delay: 0.08s; } .crew-face:nth-child(3) { animation-delay: 0.16s; } .crew-face:nth-child(4) { animation-delay: 0.24s; }
 .crew-face svg { width: 100%; height: 100%; display: block; }
 .theme-boysclub .tagline { max-width: 24ch; }
