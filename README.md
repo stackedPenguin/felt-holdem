@@ -7,6 +7,9 @@ over WebRTC. Chips are play money.
 
 Live at **https://felt-holdem.vercel.app**
 
+The same code also ships a second skin, **Pepe Hold'em** (https://pepe-holdem.vercel.app): a Bitcoin and Boy's
+Club themed table with sats instead of chips and a customizable avatar for every player. See [Themes](#themes).
+
 ## Features
 
 - **Lobby and open tables.** Tables can be listed publicly so anyone can find them and watch or sit in. Listing
@@ -37,6 +40,32 @@ Live at **https://felt-holdem.vercel.app**
   while you play where the browser allows it. Works on desktop too.
 - **Synthesized sounds.** Card snaps, chip clicks, a turn chime and a win flourish, generated with the Web Audio
   API (no audio files). Can be muted.
+
+- **Private hole cards.** Your two cards are dealt face down on your own screen too; tap them to peek, tap again
+  to hide. Handy when someone is looking over your shoulder.
+- **Show your cards.** After a hand you can show cards nobody saw (a fold, an uncontested win). They appear at
+  your seat and in the hand history, and they are checked against the deck seal like any other shown hand.
+- **Resilient connections.** Players who lock their phone, switch apps or reload come back to the same seat; a
+  connection whose ICE fails or stalls is renegotiated from scratch. A dot in the top bar shows the connection
+  state. TURN relays (Twilio) are used when configured, so phones on carrier-grade NAT can connect.
+
+## Themes
+
+The game logic is identical across themes; a theme (`src/theme/`) only changes names, copy, money formatting,
+avatars and styling. The theme is chosen at build time with `VITE_THEME`, by hostname at runtime, or with
+`?theme=boysclub` / `?theme=felt` for local testing.
+
+| Theme | Site | Notes |
+|---|---|---|
+| `felt` | https://felt-holdem.vercel.app | Card-room look: baize felt, leather rail, brass. |
+| `boysclub` | https://pepe-holdem.vercel.app | Pepe-green felt with a Bitcoin-orange rail; stacks in sats (1 chip = 100 sats); ₿ chips and card backs; meme-voice copy ("Feels good man", "WAGMI", "Rekt"). Every player builds an avatar: a base character (Classic, Smug, Feels, Comfy, Bitcoin or Rare Pepe, or Brett, Andy, Landwolf) plus hat, eyewear, outfit, watch and extras. Bots get random looks. |
+
+Each theme keeps its own table codes and open-tables list. **Play money only**: sats in Pepe Hold'em are
+pretend; there are no wallets and no real cryptocurrency anywhere.
+
+*Unofficial fan tribute. Boy's Club characters © Matt Furie. Not affiliated.* All avatar and watch artwork is
+original vector drawing made for this project; no third-party images are used. No watch brand names or logos are
+drawn on the watch art.
 
 ## How it works
 
@@ -117,8 +146,9 @@ since no player would hold the deck.
   the table as reconnecting until the dealer returns. Another good reason to deal from a laptop or TV.
 - **Interrupted hands are voided.** If the dealer's page reloads in the middle of a hand, that hand is called off
   and every bet is returned.
-- **Some mobile networks need a relay.** Without a TURN server, connections between phones behind carrier-grade
-  NAT can fail. Set the `TURN_TWILIO_*` environment variables (see `api/ice.js`) to enable a relay.
+- **Relay depends on configuration.** Without a TURN server, connections between phones behind carrier-grade
+  NAT can fail. Set the `TURN_TWILIO_*` environment variables (see `api/ice.js`) to enable a relay; append
+  `?relay=1` to a URL to force relay-only connections when testing.
 - **Public signalling.** Connection setup uses the free public PeerJS server; if it is down, new tables cannot be
   opened or joined.
 
@@ -152,7 +182,8 @@ unavailable and WebRTC uses STUN only; creating and joining tables by code or li
 
 The project deploys to [Vercel](https://vercel.com) as a Vite app with two Node functions in `api/`.
 `vercel.json` rewrites `/t/:code` to the single-page app. Import the repository in Vercel (or run `vercel` from
-the project directory) and deploy. Optionally set the three `TURN_TWILIO_*` environment variables to enable a TURN
+the project directory) and deploy. `scripts/deploy.sh` deploys Felt; `scripts/deploy-pepe.sh` builds with
+`VITE_THEME=boysclub` and deploys the same source to a separate Vercel project. Optionally set the three `TURN_TWILIO_*` environment variables to enable a TURN
 relay. The open-tables list uses Vercel Runtime Cache and needs no further setup.
 
 ## Credits

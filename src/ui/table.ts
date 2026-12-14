@@ -8,6 +8,10 @@ import { $, ICON, avatarColor, cardEl, chipEl, fmt, h, initials, seg, sheet, sho
 import { setSound, sfx, soundOn, unlock } from './sound';
 import { openShare } from './share';
 import { openHostPanel } from './hostpanel';
+import { THEME, avatarSvg } from '../theme';
+import { relayAvailable } from '../net/link';
+import { avatarColor as charColor } from '../theme/characters';
+import { openCustomizer } from './charpicker';
 
 type XY = { x: number; y: number };
 
@@ -25,6 +29,7 @@ export class TableScreen {
   private titleEl!: HTMLElement;
   private chatBadge!: HTMLElement;
   private netPill!: HTMLElement;
+  private netDot!: HTMLElement;
   private gate: HTMLElement | null = null;
   private seatEls: HTMLElement[] = [];
   private seatSig: string[] = [];
@@ -59,9 +64,11 @@ export class TableScreen {
     const unlockOnce = () => unlock();
     document.addEventListener('pointerdown', unlockOnce, { once: true });
     this.keepAwake();
-    const vis = () => { if (document.visibilityState === 'visible') { s.guest?.wake(); this.keepAwake(); } };
+    const vis = () => { if (document.visibilityState === 'visible') { s.guest?.wake(); s.host?.link.wake(); this.keepAwake(); } };
+    const online = () => { s.guest?.wake(); s.host?.link.wake(); };
     document.addEventListener('visibilitychange', vis);
-    this.off.push(() => document.removeEventListener('visibilitychange', vis));
+    window.addEventListener('online', online);
+    this.off.push(() => { document.removeEventListener('visibilitychange', vis); window.removeEventListener('online', online); });
     this.render(true);
   }
 
@@ -79,18 +86,19 @@ export class TableScreen {
   private build() {
     const s = this.s;
     this.titleEl = h('div', { class: 'title' });
+    this.netDot = h('span', { class: 'net-dot warn', role: 'img', 'aria-label': 'Connecting' });
     this.chatBadge = h('span', { class: 'badge hidden' });
     const top = h('header', { class: 'topbar' },
       h('button', { class: 'icon-btn', 'aria-label': 'Leave table', html: ICON.back, onclick: () => this.leave() }),
       this.titleEl,
-      h('div', { class: 'right' },
+      h('div', { class: 'right' }, this.netDot,
         h('button', { class: 'code-chip', 'aria-label': 'Invite friends', onclick: () => openShare(s.code) }, h('span', { html: ICON.share }), s.code),
         h('button', { class: 'icon-btn', 'aria-label': 'Chat', onclick: () => this.openChat() }, h('span', { html: ICON.chat, style: { display: 'contents' } }), this.chatBadge),
         h('button', { class: 'icon-btn', 'aria-label': 'Menu', html: ICON.menu, onclick: () => this.openMenu() })));
     this.netPill = h('div', { class: 'net-pill hidden', role: 'status' });
 
     this.stage = h('div', { class: 'stage' });
-    this.felt = h('div', { class: 'felt' }, h('div', { class: 'felt-mark' }, 'Felt'));
+    this.felt = h('div', { class: 'felt' }, h('div', { class: 'felt-mark' }, THEME.characters ? '₿' : THEME.brand));
     this.potEl = h('div', { class: 'pot empty num' });
     this.boardEl = h('div', { class: 'board' });
     this.bannerEl = h('div', { class: 'banner' });
@@ -202,6 +210,10 @@ export class TableScreen {
     const pill = s.net === 'reconnecting' || (s.net === 'connecting' && !!s.view);
     this.netPill.textContent = msg[s.net] || '';
     this.netPill.classList.toggle('hidden', !pill);
+    const ok = s.net === 'online', warn = s.net === 'connecting' || s.net === 'reconnecting';
+    this.netDot.className = 'net-dot' + (ok ? '' : warn ? ' warn' : ' bad');
+    const label = ok ? `Connected${s.host ? ' (you are dealing)' : ''}${relayAvailable ? ', relay ready' : ''}` : warn ? 'Reconnecting' : 'Disconnected';
+    this.netDot.setAttribute('aria-label', label); this.netDot.title = label;
     const gateText: Record<string, [string, string]> = {
       notfound: ['Table not found', `Nobody is dealing table ${s.code} right now. The dealer may have closed it, or their screen is locked.`],
       kicked: ['You were removed', 'The dealer removed you from this table.'],
@@ -268,7 +280,9 @@ export class TableScreen {
       if (sv.sittingOut || sv.busted) el.classList.add('out');
       if (acting) el.classList.add('acting');
       if (winners.has(i)) el.classList.add('winner');
-      const ava = h('div', { class: 'ava', style: { '--ava': avatarColor(sv.pid) } as any }, initials(sv.name));
+      const ava = THEME.characters
+        ? h('div', { class: 'ava char', style: { '--ava': charColor(sv.char) } as any }, h('span', { class: 'face', html: avatarSvg(sv.char, winners.has(i) ? 'happy' : sv.busted ? 'sad' : 'normal') }))
+        : h('div', { class: 'ava', style: { '--ava': avatarColor(sv.pid) } as any }, initials(sv.name));
       if (sv.bot) ava.append(h('span', { class: 'bot-tag' }, 'BOT'));
       if (sv.isHost) ava.append(h('span', { class: 'host-tag', title: 'Dealer', html: ICON.crown }));
       if (acting && hand!.deadline) {
@@ -289,7 +303,7 @@ export class TableScreen {
         if (hole.childElementCount) el.append(hole);
       }
       el.append(ava);
-      const plate = h('div', { class: 'plate' }, h('div', { class: 'name' }, sv.name), h('div', { class: 'stack num' }, sv.busted ? 'Out' : short(sv.stack)));
+      const plate = h('div', { class: 'plate' }, h('div', { class: 'name' }, sv.name), h('div', { class: 'stack num' }, sv.busted ? THEME.bustLabel : short(sv.stack)));
       el.append(plate);
       const label = sv.sittingOut && !sv.busted ? 'Sitting out' : sv.allIn ? 'All-in' : hand?.street !== 'done' ? sv.last : '';
       if (winners.has(i) && r) el.append(h('div', { class: 'tag raise' }, '+' + short(r.payouts[i])));
@@ -356,7 +370,8 @@ export class TableScreen {
         const who = main.winners.map(name).join(' & ');
         const verb = main.winners.length > 1 ? 'split' : who === 'You' ? 'win' : 'wins';
         const extra = pots.slice(1).map((p) => `side pot ${fmt(p.amount)} to ${p.winners.map(name).join(' & ')}`).join(', ');
-        this.bannerEl.replaceChildren(h('b', {}, `${who} ${verb} ${fmt(main.amount)}`), h('small', {}, [main.hand, extra].filter(Boolean).join('. ')));
+        const quip = THEME.quip(main.winners.length > 1 ? 'split' : who === 'You' ? 'me' : 'other');
+        this.bannerEl.replaceChildren(h('b', {}, `${who} ${verb} ${fmt(main.amount)}`), h('small', {}, [quip, main.hand, extra].filter(Boolean).join('. ')));
         this.bannerEl.classList.remove('show'); void this.bannerEl.offsetWidth; this.bannerEl.classList.add('show');
       }
     } else { this.bannerEl.replaceChildren(); this.bannerEl.dataset.k = ''; }
@@ -392,7 +407,7 @@ export class TableScreen {
     const me = v.mySeat >= 0 ? v.seats[v.mySeat] : null;
     const hand = v.hand;
     const L = v.legal;
-    const sig = JSON.stringify([me, hand?.id, hand?.street, hand?.board, hand?.toAct, L, this.raiseOpen, this.raiseTo, this.preFold, this.eqVal, v.status, v.settings.allowRebuy, v.seats.filter(Boolean).length, hand?.result ? 1 : 0]);
+    const sig = JSON.stringify([this.peekId, me, hand?.id, hand?.street, hand?.board, hand?.toAct, L, this.raiseOpen, this.raiseTo, this.preFold, this.eqVal, v.status, v.settings.allowRebuy, v.seats.filter(Boolean).length, hand?.result ? 1 : 0]);
     if (sig === this.dockSig) return;
     this.dockSig = sig;
     const d = this.dock;
@@ -410,12 +425,20 @@ export class TableScreen {
     const cardsEl = h('div', { class: 'mycards' + (me.folded ? ' folded' : '') });
     const r = hand?.result;
     const best = r?.best[v.mySeat] || [];
-    if (inHand) {
-      const isNew = this.prev?.hand?.id !== hand?.id || !this.prev?.seats[v.mySeat]?.cards;
+    // hole cards stay face-down until you tap them (per hand); once the table has seen them they stay up
+    const faceUp = inHand && (this.peekId === hand!.id || me.shown);
+    if (inHand && faceUp) {
+      const isNew = this.lastFaceUp !== hand!.id;
+      this.lastFaceUp = hand!.id;
       for (const c of myCards!) { const ce = cardEl(c, (best.includes(c) && r && (r.payouts[v.mySeat] || 0) > 0 ? 'lift ' : '') + (isNew ? 'flip' : '')); cardsEl.append(ce); }
+    } else if (inHand) {
+      if (this.lastFaceUp === hand!.id) this.lastFaceUp = -1;
+      cardsEl.append(cardEl(null), cardEl(null));
     } else cardsEl.append(h('div', { class: 'slot' }), h('div', { class: 'slot', style: { marginLeft: '-12px' } }));
     const hint = h('div', { class: 'hint' });
-    if (inHand && !me.folded) {
+    if (inHand && !faceUp) {
+      hint.append(h('b', {}, me.folded ? 'Folded' : 'Your cards'), h('small', {}, 'Tap to peek'));
+    } else if (inHand && !me.folded) {
       const board = hand!.board;
       const name = board.length >= 3 ? evaluate([...myCards!, ...board]).name : startingHandName(myCards!);
       hint.append(h('b', {}, name));
@@ -430,8 +453,13 @@ export class TableScreen {
     } else if (me.folded && inHand) hint.append(h('b', {}, 'Folded'), h('small', {}, 'Next hand soon.'));
     else if (me.sittingOut || me.busted) hint.append(h('b', {}, me.busted ? 'Out of chips' : 'Sitting out'));
     else hint.append(h('b', {}, hand && hand.street !== 'done' ? 'Dealt in next hand' : 'Ready'), h('small', {}, v.status === 'paused' ? 'The dealer paused the game.' : ''));
-    const stack = h('div', { class: 'mystack' }, h('b', { class: 'num' }, fmt(me.stack)), h('small', {}, 'your chips'));
-    d.append(h('div', { class: 'myhand' }, cardsEl, hint, stack));
+    const stack = h('div', { class: 'mystack' }, h('b', { class: 'num' }, short(me.stack)), h('small', {}, THEME.stackLabel));
+    const raising = !!(L && this.raiseOpen && L.canRaise);
+    // while the raise panel is open it takes this row's place, so the table above doesn't lose space to it
+    const peek = h('button', { type: 'button', class: 'peek' + (faceUp ? ' up' : ''), 'aria-label': faceUp ? 'Hide my cards' : 'Peek at my cards', disabled: !inHand || me.shown,
+      onclick: () => { this.peekId = this.peekId === hand!.id ? -1 : hand!.id; this.dockSig = ''; this.renderDock(v); } }, cardsEl, hint);
+    if (!raising) d.append(h('div', { class: 'myhand' }, peek, stack));
+    else this.raiseCards = cardsEl;
 
     // controls
     if (L) {
@@ -472,12 +500,22 @@ export class TableScreen {
       d.append(h('div', { class: 'pre' }, h('label', {}, cb, 'Check / fold when it’s my turn')));
       return;
     }
+    // after the hand: offer to show cards the table hasn't seen
+    if (hand?.street === 'done' && inHand && !me.shown) {
+      d.append(h('div', { class: 'dock-row' }, h('button', { class: 'btn btn-ghost btn-sm', id: 'show-cards', onclick: () => this.s.send({ t: 'show', hand: hand.id }) }, 'Show my cards')));
+      return;
+    }
     if (me.allIn && hand?.street !== 'done') { d.append(h('div', { class: 'dock-note' }, "You're all-in. Good luck.")); return; }
     if (!hand || hand.street === 'done') {
       const others = v.seats.filter((x, i) => x && i !== v.mySeat).length;
       if (!others) d.append(h('div', { class: 'dock-row' }, h('button', { class: 'btn btn-ivory', onclick: () => openShare(this.s.code) }, 'Invite friends')));
     }
   }
+
+  private raiseCards: HTMLElement | null = null;
+  /** Hand id whose hole cards I've flipped up; -1 = hidden. */
+  private peekId = -1;
+  private lastFaceUp = -1;
 
   private raisePanel(v: View) {
     const L = v.legal!, hand = v.hand!;
@@ -515,7 +553,7 @@ export class TableScreen {
     slider.addEventListener('input', () => set(Number(slider.value), true));
     const presetRow = h('div', { class: 'presets' }, ...presets.map((p) => h('button', { type: 'button', onclick: () => set(p.to) }, p.label)));
     const panel = h('div', { class: 'raise-panel' },
-      h('div', { class: 'raise-top' }, amt),
+      h('div', { class: 'raise-top' }, amt, this.raiseCards ? h('div', { class: 'raise-cards' }, this.raiseCards) : null),
       presetRow,
       h('div', { class: 'slider-row' },
         h('button', { type: 'button', 'aria-label': 'Less', onclick: () => set(this.raiseTo - Math.max(step, v.level.bb)) }, '−'),
@@ -656,6 +694,7 @@ export class TableScreen {
         me && v!.settings.allowRebuy && me.stack < v!.settings.buyIn && !(me.inHand && v!.hand?.street !== 'done') ? item(ICON.plus, 'Rebuy', () => s.send({ t: 'rebuy' }), `to ${fmt(v!.settings.buyIn)}`) : null,
         me ? item(ICON.stand, 'Stand up', () => s.send({ t: 'stand' }), 'keep your chips') : null,
         item(ICON.user, 'Change my name', () => this.rename()),
+        THEME.characters ? item(ICON.user, 'Change my look', () => openCustomizer((k) => this.s.send({ t: 'char', char: k }))) : null,
         item(soundOn() ? ICON.sound : ICON.mute, soundOn() ? 'Sound on' : 'Sound off', () => { setSound(!soundOn()); toast(soundOn() ? 'Sound on' : 'Sound off'); }),
         item(ICON.shield, 'Fair play', () => this.openFair()),
         v?.isHost ? item(ICON.sliders, 'Dealer controls', () => openHostPanel(s)) : null,

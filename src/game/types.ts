@@ -27,10 +27,14 @@ export interface SeatView {
   allIn: boolean;
   bet: number;
   last: string;
-  /** Face-up cards: your own, or shown at showdown. */
+  /** Face-up cards: your own, or shown at showdown / voluntarily after the hand. */
   cards: Card[] | null;
+  /** The table can see this seat's cards. */
+  shown: boolean;
   hasCards: boolean;
   isHost: boolean;
+  /** Avatar character (themes with characters). */
+  char?: string;
 }
 
 export interface ResultView {
@@ -92,7 +96,9 @@ export interface HandSummary {
 
 /** Client -> host intents. */
 export type Intent =
-  | { t: 'hello'; token: string; name: string; watch?: boolean }
+  | { t: 'hello'; token: string; name: string; watch?: boolean; char?: string }
+  | { t: 'char'; char: string }
+  | { t: 'show'; hand: number }
   | { t: 'sit'; seat?: number }
   | { t: 'stand' }
   | { t: 'act'; type: 'fold' | 'check' | 'call' | 'raise' | 'allin'; to?: number; hand: number }

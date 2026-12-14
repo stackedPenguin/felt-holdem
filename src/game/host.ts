@@ -5,15 +5,15 @@ import { Table, TableEvent, IllegalAction } from '../engine/table';
 import { botMove } from '../engine/bot';
 import { sha256, randomHex } from '../lib/sha256';
 import { commitCard, sealRoot } from './verify';
+import { THEME, isAvatar, botAvatar } from '../theme';
 import { HostLink, Msg } from '../net/link';
 import type { ChatLine, HandSummary, Intent, SeatView, Settings, View } from './types';
 
 export const pidOf = (token: string) => sha256('felt-pid:' + token).slice(0, 16);
-const BOT_NAMES = ['Dutch', 'Velma', 'Rocco', 'Mabel', 'Ike', 'Lola', 'Fitz', 'Opal', 'Moss'];
 const SAVE_PREFIX = 'felt.host.';
-const fmt = (n: number) => n.toLocaleString('en-US');
+const fmt = (n: number) => THEME.money(n);
 
-interface Client { pid: string; name: string; cid: string | null; lastChat: number; seenAt: number }
+interface Client { pid: string; name: string; cid: string | null; lastChat: number; seenAt: number; char?: string }
 interface HandSecrets { id: number; salts: string[]; hashes: string[] }
 
 export interface Saved {
@@ -29,6 +29,7 @@ export interface Saved {
   paused: boolean;
   hostPid: string;
   savedAt: number;
+  chars?: Record<string, string>;
 }
 
 export function loadSaved(code: string): Saved | null {
@@ -50,12 +51,17 @@ export class HostGame {
   private cids = new Map<string, string>();
   private banned = new Set<string>();
   private bank: Record<string, number> = {};
+  /** Avatar character per player id (bots included). */
+  private chars: Record<string, string> = {};
   chat: ChatLine[] = [];
   history: HandSummary[] = [];
   started = false;
   paused = false;
   private chatSeq = 0;
   private secrets: HandSecrets | null = null;
+  /** Secrets of the hand that just finished, for cards shown voluntarily afterwards. */
+  private doneSecrets: HandSecrets | null = null;
+  private volShown = new Set<number>();
   private handLines: string[] = [];
   private timeouts: Record<string, number> = {};
   private turnKey = '';
@@ -80,7 +86,7 @@ export class HostGame {
   /** Sent right after the final view of a hand, so clients check it against the board they are looking at. */
   private pendingReveal: Msg | null = null;
 
-  constructor(code: string, settings: Settings, hostToken: string, hostName: string, saved?: Saved | null) {
+  constructor(code: string, settings: Settings, hostToken: string, hostName: string, saved?: Saved | null, hostChar?: string) {
     this.code = code;
     this.hostPid = pidOf(hostToken);
     if (saved) {
@@ -88,6 +94,7 @@ export class HostGame {
       this.table = new Table(saved.table);
       this.bank = saved.bank; this.chat = saved.chat; this.history = saved.history;
       this.started = saved.started; this.paused = saved.paused;
+      this.chars = saved.chars || {};
       this.chatSeq = this.chat.reduce((m, l) => Math.max(m, l.id), 0);
       for (const [pid, name] of Object.entries(saved.names)) this.clients.set(pid, { pid, name, cid: null, lastChat: 0, seenAt: 0 });
       // a hand that was mid-flight when the page reloaded is voided: everyone gets their chips back
@@ -102,6 +109,7 @@ export class HostGame {
       this.table = new Table({ maxSeats: settings.maxSeats, buyIn: settings.buyIn, levels: settings.levels, levelUp: settings.levelUp });
     }
     this.clients.set(this.hostPid, { pid: this.hostPid, name: hostName, cid: 'local', lastChat: 0, seenAt: Date.now() });
+    if (isAvatar(hostChar)) this.chars[this.hostPid] = hostChar;
     this.link = new HostLink(code);
     this.link.onOpen = () => {};
     this.link.onMsg = (cid, m) => this.onMsg(cid, m as Intent);
@@ -124,14 +132,14 @@ export class HostGame {
 
   // ---------------- messages ----------------
   private onMsg(cid: string, m: Intent) {
-    if (m.t === 'hello') { this.hello(cid, m.token, m.name); return; }
+    if (m.t === 'hello') { this.hello(cid, m.token, m.name, m.char); return; }
     const pid = this.cids.get(cid);
     if (!pid) return;
     if (m.t === 'pong') return;
     this.intent(pid, m);
   }
 
-  private hello(cid: string, token: string, name: string) {
+  private hello(cid: string, token: string, name: string, char?: string) {
     if (typeof token !== 'string' || token.length < 16 || token.length > 128) { this.link.drop(cid); return; }
     const pid = pidOf(token);
     if (this.banned.has(pid)) { this.link.send(cid, { t: 'kicked' }); setTimeout(() => this.link.drop(cid), 200); return; }
@@ -142,6 +150,7 @@ export class HostGame {
     const c: Client = prev ? { ...prev, cid, name: clean, seenAt: Date.now() } : { pid, name: clean, cid, lastChat: 0, seenAt: Date.now() };
     this.clients.set(pid, c);
     this.cids.set(cid, pid);
+    if (isAvatar(char)) this.chars[pid] = char;
     const seat = this.table.seatOf(pid);
     if (seat >= 0) this.table.s.seats[seat]!.name = clean;
     this.link.send(cid, { t: 'welcome', pid, chat: this.chat.slice(-60) });
@@ -225,6 +234,28 @@ export class HostGame {
           if (seat >= 0) this.table.s.seats[seat]!.name = n;
           break;
         }
+        case 'char': {
+          if (!isAvatar(m.char) || this.chars[pid] === m.char) return;
+          this.chars[pid] = m.char;
+          break;
+        }
+        case 'show': {
+          const h = this.table.hand, sec = this.doneSecrets;
+          if (!h || h.street !== 'done' || h.id !== m.hand || !h.seats[seat] || h.result?.shown[seat] || this.volShown.has(seat)) return;
+          this.volShown.add(seat);
+          const hole = h.seats[seat].hole;
+          const line = `${c.name} shows ${hole.map(cardStr).join(' ')}.`;
+          this.push({ kind: 'log', name: '', text: line });
+          const sum = this.history.find((x) => x.id === h.id);
+          if (sum) { const p = sum.players.find((x) => x.seat === seat); if (p) p.cards = hole; sum.lines.push(line); }
+          this.tick();
+          if (sec && sec.id === h.id) {
+            const i = h.order.indexOf(seat), n = h.order.length;
+            const open = [i, i + n].map((pos) => ({ pos, card: h.deck[pos], salt: sec.salts[pos] }));
+            for (const cl of this.clients.values()) this.toPid(cl.pid, { t: 'showopen', id: h.id, seat, open });
+          }
+          return;
+        }
         case 'history':
           this.toPid(pid, { t: 'history', list: this.history });
           return;
@@ -253,8 +284,11 @@ export class HostGame {
   addBot(seat = this.table.freeSeat()) {
     if (seat < 0 || this.table.s.seats[seat]) return;
     const used = new Set(this.table.s.seats.filter(Boolean).map((p) => p!.name));
-    const name = BOT_NAMES.find((n) => !used.has(n)) || 'Bot ' + (seat + 1);
-    this.table.sit(seat, { id: 'bot-' + randomHex(4), name, bot: true, stack: this.settings.buyIn });
+    const bot = THEME.botNames.find((n) => !used.has(n.name)) || { name: 'Bot ' + (seat + 1) };
+    const name = bot.name;
+    const id = 'bot-' + randomHex(4);
+    if (THEME.characters) this.chars[id] = botAvatar((bot as { base?: string }).base);
+    this.table.sit(seat, { id, name, bot: true, stack: this.settings.buyIn });
     this.system(`${name} (bot) sat down.`);
     this.tick();
   }
@@ -369,6 +403,7 @@ export class HostGame {
     const salts = h.deck.map(() => randomHex(16));
     const hashes = h.deck.map((c, i) => commitCard(c, salts[i]));
     this.secrets = { id: h.id, salts, hashes };
+    this.volShown.clear();
     this.handLines = [];
     this.handNames = {};
     for (const s of h.order) this.handNames[s] = t.s.seats[s]!.name;
@@ -445,6 +480,7 @@ export class HostGame {
     };
     this.history.unshift(sum);
     this.history.length = Math.min(this.history.length, 30);
+    this.doneSecrets = this.secrets;
     this.secrets = null;
     // busted players: tell them how to get back in
     for (const s of h.order) {
@@ -470,7 +506,7 @@ export class HostGame {
       if (m.t === 'chat') this.onChat(m.line);
       else if (m.t === 'history') this.onHistory(m.list);
       else if (m.t === 'commit') this.onCommit(m);
-      else if (m.t === 'reveal') this.onReveal(m);
+      else if (m.t === 'reveal' || m.t === 'showopen') this.onReveal(m);
       else if (m.t === 'error') this.onError(m.text);
       return;
     }
@@ -494,14 +530,16 @@ export class HostGame {
       if (!p) return null;
       const hs = h?.seats[i];
       const c = this.clients.get(p.id);
-      const shown = r?.shown[i];
+      const shown = r?.shown[i] || (this.volShown.has(i) && h?.street === 'done' ? hs?.hole : undefined);
       return {
         pid: p.id, name: p.name, stack: p.stack, bot: p.bot, away: !p.bot && !c?.cid, sittingOut: p.sittingOut,
         busted: p.stack === 0 && !(live && hs && !hs.folded),
         inHand: !!hs, folded: !!hs?.folded, allIn: !!hs?.allIn, bet: live && hs ? hs.bet : 0, last: hs?.last || '',
         cards: hs && (i === mySeat || shown) ? hs.hole : null,
-        hasCards: !!hs && !hs.folded && (live || !!shown),
+        hasCards: !!hs && (!hs.folded || !!shown) && (live || !!shown),
+        shown: !!shown,
         isHost: p.id === this.hostPid,
+        char: this.chars[p.id],
       };
     });
     const lvl = t.s.level, levels = this.settings.levels, lu = this.settings.levelUp;
@@ -539,7 +577,7 @@ export class HostGame {
       for (const c of this.clients.values()) names[c.pid] = c.name;
       const s: Saved = {
         v: 1, code: this.code, settings: this.settings, table: this.table.s, names, bank: this.bank,
-        chat: this.chat.slice(-80), history: this.history, started: this.started, paused: this.paused, hostPid: this.hostPid, savedAt: Date.now(),
+        chat: this.chat.slice(-80), history: this.history, started: this.started, paused: this.paused, hostPid: this.hostPid, savedAt: Date.now(), chars: this.chars,
       };
       try { localStorage.setItem(SAVE_PREFIX + this.code, JSON.stringify(s)); } catch { /* storage full: not fatal */ }
     }, 400);

@@ -48,7 +48,7 @@ export class Session {
   private orders = new Map<number, { order: number[]; mySeat: number; myCards: Card[] | null }>();
   private token: string;
 
-  constructor(readonly code: string, deviceToken: string, private name: string) {
+  constructor(readonly code: string, deviceToken: string, private name: string, private char?: string) {
     this.token = tableToken(deviceToken, code);
     this.me = pidOf(this.token);
   }
@@ -59,7 +59,7 @@ export class Session {
   /** Become the dealer: fresh table with `settings`, or resume a saved one. */
   async startHost(settings: Settings | null) {
     const saved = loadSaved(this.code);
-    const h = new HostGame(this.code, settings || saved!.settings, this.token, this.name, saved);
+    const h = new HostGame(this.code, settings || saved!.settings, this.token, this.name, saved, this.char);
     this.host = h;
     h.onView = (v) => { this.view = v; this.skew = 0; this.noteView(v); this.emit('view'); };
     h.onChat = (l) => this.addChat(l);
@@ -82,7 +82,7 @@ export class Session {
     const g = new GuestLink(this.code);
     this.guest = g;
     g.onState = () => { this.net = g.state; this.emit('net'); };
-    g.onOpen = () => g.send({ t: 'hello', token: this.token, name: this.name } as Intent);
+    g.onOpen = () => g.send({ t: 'hello', token: this.token, name: this.name, char: this.char } as Intent);
     g.onMsg = (m) => this.onGuestMsg(m);
     await g.start();
   }
@@ -107,6 +107,7 @@ export class Session {
       case 'history': this.history = m.list; this.emit('history'); break;
       case 'commit': this.onCommit(m); break;
       case 'reveal': this.onReveal(m); break;
+      case 'showopen': this.onReveal(m); break;
       case 'error': this.error(m.text); break;
       case 'kicked': this.net = 'kicked'; this.guest?.close(); this.emit('net'); break;
       case 'replaced': this.net = 'replaced'; this.guest?.close(); this.emit('net'); break;
@@ -125,6 +126,7 @@ export class Session {
 
   send(i: Intent) {
     if (i.t === 'name') { this.name = i.name; saveName(i.name); }
+    if (i.t === 'char') this.char = i.char;
     if (this.host) this.host.intent(this.me, i);
     else this.guest?.send(i);
   }
@@ -170,6 +172,7 @@ export class Session {
   }
 
   private onReveal(m: Msg) {
+    if (m.t === 'showopen') { this.onShowOpen(m); return; }
     const c = this.commits.get(m.id), o = this.orders.get(m.id);
     if (!c) return;
     const vh = this.view?.hand;
@@ -186,6 +189,15 @@ export class Session {
     const h = this.history.find((x) => x.id === m.id);
     if (h) h.verified = c.board;
     this.emit('verify');
+  }
+
+  /** Cards a player chose to show after the hand: must open exactly that seat's committed positions. */
+  private onShowOpen(m: Msg) {
+    const c = this.commits.get(m.id), o = this.orders.get(m.id), v = this.view;
+    if (!c || !o || !v?.hand || v.hand.id !== m.id) return;
+    const cards = v.seats[m.seat]?.cards || null;
+    const ok = verifyReveal(c.hashes, o.order, [], { [m.seat]: cards }, m.open);
+    if (!ok) { c.board = false; this.emit('verify'); }
   }
 
   verifiedFor(id: number): Commit | undefined { return this.commits.get(id); }

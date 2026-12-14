@@ -1,5 +1,6 @@
 // Tiny DOM helpers, card and chip elements, icons.
 import { Card, RANKS, SUIT_GLYPH, rankOf, suitOf } from '../engine/cards';
+import { THEME } from '../theme';
 
 export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, any> = {}, ...kids: (Node | string | null | undefined | false)[]): HTMLElementTagNameMap[K] {
   const el = document.createElement(tag);
@@ -16,12 +17,9 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<s
 }
 export const $ = <T extends Element = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
 
-export const fmt = (n: number) => n.toLocaleString('en-US');
-export function short(n: number) {
-  if (n >= 1e6) return (n / 1e6).toFixed(n % 1e6 ? 1 : 0) + 'M';
-  if (n >= 1e4) return (n / 1e3).toFixed(n % 1e3 && n < 1e5 ? 1 : 0) + 'k';
-  return fmt(n);
-}
+/** Money amounts, formatted by the active theme (chips, or sats). */
+export const fmt = (n: number) => THEME.money(n);
+export const short = (n: number) => THEME.moneyShort(n);
 
 const RANK_LABEL = (r: number) => (RANKS[r] === 'T' ? '10' : RANKS[r]);
 const SUIT_NAME = ['spades', 'hearts', 'diamonds', 'clubs'];

@@ -1,4 +1,5 @@
 import './ui/style.css';
+import './theme/boysclub.css';
 import { renderHome, CreateChoice } from './ui/home';
 import { TableScreen } from './ui/table';
 import { Session, myName, myToken, saveName, tableToken } from './game/session';
@@ -6,6 +7,10 @@ import { loadSaved, pidOf } from './game/host';
 import { cleanCode, newCode } from './net/link';
 import { h, sheet } from './ui/dom';
 import { startListing } from './lobby-client';
+import { THEME, applyTheme, myAvatar } from './theme';
+import { avatarButton } from './ui/charpicker';
+
+applyTheme();
 
 const app = document.getElementById('app')!;
 let screen: TableScreen | null = null;
@@ -44,7 +49,7 @@ async function openTable(code: string) {
   const amHost = !!pending || (!!saved && saved.hostPid === pidOf(tableToken(token, code)));
   let name = myName();
   if (!name) name = await askName(code);
-  const s = new Session(code, token, name);
+  const s = new Session(code, token, name, THEME.characters ? myAvatar() : undefined);
   session = s;
   screen = new TableScreen(app, s, () => { if (s.host) s.host.close(); history.pushState({}, '', '/'); route(); });
   if (amHost) {
@@ -81,7 +86,7 @@ function askName(code: string): Promise<string> {
       };
       input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
       b.append(h('h2', {}, 'Pull up a chair'), h('p', { class: 'sub' }, `You're joining table ${code}. What should everyone call you?`),
-        h('div', { class: 'stack' }, input, h('button', { class: 'btn btn-brass', id: 'gate-go', onclick: go }, 'Join the table')));
+        h('div', { class: 'stack' }, input, THEME.characters ? avatarButton() : null, h('button', { class: 'btn btn-brass', id: 'gate-go', onclick: go }, 'Join the table')));
       const obs = new MutationObserver(() => { if (!b.isConnected) { obs.disconnect(); if (!done) { const n = 'Player ' + Math.floor(10 + Math.random() * 89); saveName(n); resolve(n); } } });
       obs.observe(document.body, { childList: true });
     });

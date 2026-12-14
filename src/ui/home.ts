@@ -5,6 +5,8 @@ import { cleanCode } from '../net/link';
 import { myName, saveName } from '../game/session';
 import type { Settings } from '../game/types';
 import { STAKES, levelsFor, RISES } from './presets';
+import { THEME, avatarSvg, avatarKey, randomAvatar, BASES } from '../theme';
+import { avatarButton } from './charpicker';
 
 export interface CreateChoice { settings: Settings; bots: number; dealOnly: boolean }
 interface Listing { code: string; name: string; host: string; sb: number; bb: number; seated: number; seats: number; rising: boolean }
@@ -27,22 +29,28 @@ export function renderHome(app: HTMLElement, go: { create: (c: CreateChoice) => 
   codeInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') join(); });
 
   const list = h('div', { class: 'lobby-list', 'aria-live': 'polite' }, h('div', { class: 'lobby-empty' }, 'Looking for open tables…'));
-  const fan = h('div', { class: 'hero-fan', 'aria-hidden': 'true' }, cardEl(parseCard('As')), cardEl(parseCard('Kh')));
+  const fan = THEME.characters
+    ? h('div', { class: 'hero-crew', 'aria-hidden': 'true' }, ...['pepe', 'brett', 'andy', 'landwolf'].map((base) => h('span', { class: 'crew-face', html: avatarSvg(avatarKey({ ...randomAvatar(), base, extra: '' })) })))
+    : h('div', { class: 'hero-fan', 'aria-hidden': 'true' }, cardEl(parseCard('As')), cardEl(parseCard('Kh')));
+  const picker = THEME.characters ? avatarButton() : null;
+  void BASES;
 
   app.replaceChildren(h('div', { class: 'home' },
-    h('header', { class: 'home-hero' }, fan, h('h1', { class: 'wordmark' }, 'Felt'),
-      h('p', { class: 'tagline' }, "Texas Hold'em with friends. Start a table, send the link, play on your phones.")),
+    h('header', { class: 'home-hero' }, fan, h('h1', { class: 'wordmark' }, THEME.brand),
+      h('p', { class: 'tagline' }, THEME.tagline)),
     h('main', { class: 'home-main' },
       h('section', { class: 'panel' },
         h('label', { class: 'field' }, h('span', {}, 'Your name at the table'), nameInput),
+        picker,
         h('button', { class: 'btn btn-brass', id: 'start', onclick: () => { if (needName()) openCreate(nameInput.value.trim(), go.create); } }, 'Start a table'),
         h('div', { class: 'join-row' }, codeInput, h('button', { class: 'btn btn-ivory', id: 'join', onclick: join }, 'Join'))),
       h('section', {},
         h('div', { class: 'section-head' }, h('h2', {}, 'Open tables'), h('span', {}, 'Watch or sit in')),
         h('div', { style: { height: '10px' } }), list)),
     h('footer', { class: 'home-foot' },
-      h('a', { href: 'https://github.com/stackedPenguin/felt-holdem', target: '_blank', rel: 'noopener' }, 'Open source'),
-      h('button', { onclick: () => howItWorks() }, 'How it works'))));
+      h('a', { href: THEME.repo, target: '_blank', rel: 'noopener' }, 'Open source'),
+      h('button', { onclick: () => howItWorks() }, 'How it works')),
+    THEME.credit ? h('p', { class: 'credit' }, THEME.credit) : null));
 
   let alive = true;
   const refresh = async () => {

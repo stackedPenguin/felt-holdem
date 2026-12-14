@@ -1,8 +1,9 @@
 // Transport: WebRTC data channels brokered by the public PeerJS signalling server, star topology.
 // The table code maps to a well-known host peer id, so "join by code" is just "connect to that id".
 import Peer, { DataConnection } from 'peerjs';
+import { THEME } from '../theme';
 
-const ID_PREFIX = 'felt-holdem-v1-';
+const ID_PREFIX = THEME.peerPrefix;
 const CODE_ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export type Msg = { t: string; [k: string]: any };
 
@@ -33,7 +34,25 @@ export function loadIce(): Promise<void> {
   })();
   return icePromise;
 }
-const opts = () => ({ debug: 0, config: { iceServers } });
+/** ?relay=1 forces every connection through TURN (proves the relay path works). */
+export const FORCE_RELAY = (() => { try { return new URLSearchParams(location.search).get('relay') === '1'; } catch { return false; } })();
+const opts = () => ({ debug: 0, config: { iceServers, ...(FORCE_RELAY ? { iceTransportPolicy: 'relay' as RTCIceTransportPolicy } : {}) } });
+
+/** Treat a peer connection whose ICE fails (or stays disconnected) as dead, so the caller reconnects with fresh ICE. */
+function watchIce(c: DataConnection, onDead: () => void) {
+  let tries = 0, t = 0;
+  const hook = () => {
+    const pc: RTCPeerConnection | undefined = (c as any).peerConnection;
+    if (!pc) { if (++tries < 50) setTimeout(hook, 100); return; }
+    pc.addEventListener('iceconnectionstatechange', () => {
+      const st = pc.iceConnectionState;
+      clearTimeout(t);
+      if (st === 'failed') onDead();
+      else if (st === 'disconnected') t = window.setTimeout(() => { if (pc.iceConnectionState === 'disconnected') onDead(); }, 3500);
+    });
+  };
+  hook();
+}
 
 /** Host side: owns the table's well-known peer id and accepts guest connections. */
 export class HostLink {
@@ -84,6 +103,7 @@ export class HostLink {
   private accept(c: DataConnection) {
     const cid = 'c' + ++this.seq;
     c.on('open', () => { this.conns.set(cid, c); this.onOpen(cid); });
+    watchIce(c, () => { try { c.close(); } catch { /* ignore */ } if (this.conns.delete(cid)) this.onClose(cid); });
     c.on('data', (d: any) => { if (d && typeof d === 'object' && typeof d.t === 'string') this.onMsg(cid, d as Msg); });
     const gone = () => { if (this.conns.delete(cid)) this.onClose(cid); };
     c.on('close', gone);
@@ -99,6 +119,13 @@ export class HostLink {
     this.conns.delete(cid);
     try { c?.close(); } catch { /* ignore */ }
   }
+  /** Back from background / network change: make sure we are still registered with the broker. */
+  wake() {
+    if (this.closed || !this.peer) return;
+    if (this.peer.destroyed) { this.start(3).catch(() => {}); return; }
+    if (this.peer.disconnected) { try { this.peer.reconnect(); } catch { /* ignore */ } }
+  }
+
   close() {
     this.closed = true;
     for (const c of this.conns.values()) try { c.close(); } catch { /* ignore */ }
@@ -142,6 +169,7 @@ export class GuestLink {
       const c = this.peer.connect(hostPeerId(this.code), { reliable: true, serialization: 'json' });
       this.conn = c;
       const t = setTimeout(() => { if (this.conn === c && !c.open) this.fail('timeout'); }, 9000);
+      watchIce(c, () => { if (this.conn === c) this.fail('ice'); });
       c.on('open', () => {
         clearTimeout(t);
         if (this.conn !== c) return;

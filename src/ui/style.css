@@ -282,7 +282,14 @@ a { color: var(--brass-hi); }
 .timebar { position: absolute; left: 12px; right: 12px; top: 0; height: 3px; border-radius: 2px; background: rgba(255,255,255,0.06); overflow: hidden; }
 .timebar i { display: block; height: 100%; background: var(--brass-hi); transform-origin: left; }
 .timebar.low i { background: #e2553f; }
-.myhand { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; min-height: 64px; }
+.myhand { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: center; min-height: 64px; }
+.peek { appearance: none; border: 0; background: transparent; padding: 4px; margin: -4px; border-radius: 14px; display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: center; text-align: left; min-height: 76px; }
+.peek:not(:disabled):active { background: rgba(255,255,255,0.05); }
+.peek:disabled { cursor: default; }
+.peek .mycards .card.back { box-shadow: inset 0 0 0 2px var(--ivory), inset 0 0 0 3.5px var(--oxblood), 0 2px 6px rgba(0,0,0,0.4), 0 0 0 2px rgba(236,210,154,0.35); }
+.net-dot { width: 9px; height: 9px; border-radius: 50%; background: #5fd38a; box-shadow: 0 0 0 3px rgba(95,211,138,0.18); flex: none; margin: 0 4px; }
+.net-dot.warn { background: #f2c14e; box-shadow: 0 0 0 3px rgba(242,193,78,0.2); }
+.net-dot.bad { background: #e2553f; box-shadow: 0 0 0 3px rgba(226,85,63,0.2); }
 .mycards { display: flex; --card-w: 50px; }
 .mycards .card + .card { margin-left: -12px; }
 .mycards .card:nth-child(1) { transform: rotate(-4deg); }
@@ -303,8 +310,9 @@ a { color: var(--brass-hi); }
 .pre { display: flex; gap: 8px; justify-content: center; }
 .pre label { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; padding: 10px 14px; border-radius: 12px; background: rgba(255,255,255,0.05); min-height: 44px; }
 .pre input { width: 18px; height: 18px; accent-color: var(--brass); }
-.raise-panel { position: absolute; left: 10px; right: 10px; bottom: calc(100% - 4px); box-shadow: 0 -10px 30px rgba(0,0,0,0.5); border: 1px solid rgba(201,161,91,0.25); display: grid; gap: 10px; background: rgba(27,18,14,0.97); border-radius: 16px; padding: 12px; animation: rise 0.2s ease both; }
-.raise-top { display: flex; align-items: center; justify-content: space-between; }
+.raise-panel { display: grid; gap: 8px; background: rgba(0,0,0,0.35); border-radius: 16px; padding: 12px; animation: rise 0.2s ease both; }
+.raise-top { display: flex; align-items: center; justify-content: space-between; min-height: 52px; }
+.raise-cards .mycards { --card-w: 36px; }
 .raise-amt { font-family: var(--display); font-size: 30px; line-height: 1; color: var(--brass-hi); }
 .raise-amt small { font-family: var(--ui); font-size: 13px; color: var(--ivory-dim); font-weight: 600; margin-left: 6px; }
 .presets { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }

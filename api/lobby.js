@@ -4,9 +4,9 @@
 // Requests are limited per IP (15 writes / 60 reads a minute, best effort per warm instance).
 import { getCache } from '@vercel/functions';
 import { createHash } from 'node:crypto';
-import { siteOk, limited } from './_guard.js';
+import { siteOk, limited, siteTheme } from './_guard.js';
 
-const NS = 'felt-holdem-lobby-v1';
+const NS = (req) => (siteTheme(req) === 'pepe' ? 'pepe-holdem-lobby-v1' : 'felt-holdem-lobby-v1');
 const INDEX = 'index';
 const TTL = 70;
 const MAX = 60;
@@ -26,7 +26,7 @@ async function readBody(req) {
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
   if (!siteOk(req)) { res.status(403).json({ error: 'forbidden' }); return; }
-  const cache = getCache({ namespace: NS });
+  const cache = getCache({ namespace: NS(req) });
   if (req.method === 'GET') {
     if (limited(req, 'lobby-get', 60)) { res.status(429).json({ error: 'rate limited' }); return; }
     const codes = (await cache.get(INDEX)) || [];
