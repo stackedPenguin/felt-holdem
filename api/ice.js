@@ -11,7 +11,8 @@ export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
   if (!siteOk(req)) { res.status(403).json({ error: 'forbidden' }); return; }
   if (limited(req, 'ice', 20)) { res.setHeader('Retry-After', '60'); res.status(429).json({ error: 'rate limited' }); return; }
-  const sid = process.env.TURN_TWILIO_ACCOUNT_SID, key = process.env.TURN_TWILIO_KEY_SID, secret = process.env.TURN_TWILIO_KEY_SECRET;
+  const env = (k) => (process.env[k] || '').trim();
+  const sid = env('TURN_TWILIO_ACCOUNT_SID'), key = env('TURN_TWILIO_KEY_SID'), secret = env('TURN_TWILIO_KEY_SECRET');
   if (!sid || !key || !secret) { res.status(200).json({ iceServers: STUN, turn: false }); return; }
   try {
     if (!cache || cache.exp < Date.now() + 20 * 60e3) {
@@ -26,7 +27,9 @@ export default async function handler(req, res) {
       cache = { iceServers, exp: Date.now() + TTL * 1000 };
     }
     res.status(200).json({ iceServers: [STUN[0], ...cache.iceServers], turn: true });
-  } catch {
-    res.status(200).json({ iceServers: STUN, turn: false });
+  } catch (e) {
+    // reason is only the upstream status (e.g. "twilio 401"), never credentials
+    const reason = /^twilio \d+$/.test(String(e?.message)) ? e.message : 'unavailable';
+    res.status(200).json({ iceServers: STUN, turn: false, reason });
   }
 }

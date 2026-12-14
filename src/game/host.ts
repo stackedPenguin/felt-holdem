@@ -62,6 +62,8 @@ export class HostGame {
   /** Secrets of the hand that just finished, for cards shown voluntarily afterwards. */
   private doneSecrets: HandSecrets | null = null;
   private volShown = new Set<number>();
+  /** Who was dealt in at each seat of the current/last hand; seats can change hands between deals. */
+  private handPids: Record<number, string> = {};
   private handLines: string[] = [];
   private timeouts: Record<string, number> = {};
   private turnKey = '';
@@ -240,8 +242,10 @@ export class HostGame {
           break;
         }
         case 'show': {
+          // authorise by who was dealt the cards, not by who sits in that seat now
           const h = this.table.hand, sec = this.doneSecrets;
-          if (!h || h.street !== 'done' || h.id !== m.hand || !h.seats[seat] || h.result?.shown[seat] || this.volShown.has(seat)) return;
+          const seat = Number(Object.keys(this.handPids).find((k) => this.handPids[+k] === pid) ?? -1);
+          if (!h || seat < 0 || h.street !== 'done' || h.id !== m.hand || !h.seats[seat] || h.result?.shown[seat] || this.volShown.has(seat)) return;
           this.volShown.add(seat);
           const hole = h.seats[seat].hole;
           const line = `${c.name} shows ${hole.map(cardStr).join(' ')}.`;
@@ -407,6 +411,8 @@ export class HostGame {
     this.handLines = [];
     this.handNames = {};
     for (const s of h.order) this.handNames[s] = t.s.seats[s]!.name;
+    this.handPids = {};
+    for (const s of h.order) this.handPids[s] = t.s.seats[s]!.id;
     for (const s of h.order) { const p = t.s.seats[s]!; if (!p.bot) this.sendCommit(p.id); }
     // spectators get the public commitment too
     for (const c of this.clients.values()) if (t.seatOf(c.pid) < 0) this.sendCommit(c.pid);

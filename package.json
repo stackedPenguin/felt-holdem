@@ -2,7 +2,7 @@
   "name": "felt-holdem",
   "version": "1.0.0",
   "scripts": {
-    "test": "vitest run",
+    "test": "vitest run --dir test",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview"
