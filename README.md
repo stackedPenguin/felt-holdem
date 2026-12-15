@@ -49,10 +49,19 @@ Club themed table with sats instead of chips and a customizable avatar for every
   board, pot and bet chips, dealer button, every player as their avatar with name, stack, turn timer and cards, and
   your own cards in front of you (still tap-to-peek). Drag to look around; it is only a renderer, so all controls stay
   the same. three.js is loaded only when you switch, and phones without WebGL stay in 2D. The choice is remembered.
+- **3D characters and first person.** In 3D every player is a real 3D character, built procedurally in three.js (no
+  model files): in Pepe Hold'em each base character (every Pepe variant, Brett, Andy, Landwolf, Carnivore) and every
+  hat, eyewear (including animated laser eyes), outfit, chain, parrot and watch (dials baked from the watch art); in
+  Felt a simple toy figure in the player's colour with an initials badge. They breathe, blink, look at whoever is
+  acting, think with a hand on the chin, push chips, toss folded cards and celebrate wins. Once 3D is on, the "1P"
+  button above it switches to first person: you sit in your chair at your character's eye height, see your own
+  hands (and watch) and the others seated around the table; drag to look around. Parts are merged per body part into
+  a few shared geometries and one toon material, big tables use simpler models, and idle animation runs at 30 fps.
 - **Table actions.** The hand button next to it opens the little things players do at a live table: chip riffles,
   restacks and tricks, a card protector, re-checking cards, knocking the table, a sip, a stare-down, sunglasses,
   a hoodie, "nice hand", slamming the table, tipping the dealer in BTC or DOGE (and a few Pepe extras). They play
-  on that player's seat for everyone, in 2D and 3D. Purely cosmetic: no chips move and no cards are shown. The dealer's
+  on that player's seat for everyone, in 2D and 3D (where each one is an animation of that player's character, and of
+  your own hands in first person). Purely cosmetic: no chips move and no cards are shown. The dealer's
   browser relays them, at most one per player every 1.5 seconds.
 - **Resilient connections.** Players who lock their phone, switch apps or reload come back to the same seat; a
   connection whose ICE fails or stalls is renegotiated from scratch. A dot in the top bar shows the connection

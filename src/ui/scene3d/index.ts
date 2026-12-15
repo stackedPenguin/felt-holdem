@@ -2,7 +2,8 @@
 // It only draws the View it is given; every control stays in the 2D HTML overlay.
 //
 // World: felt top at y = 0, table centred on the origin, my seat on the near side (+z), the camera behind and
-// above my seat looking across the table. Seat parameters come from ./shape (same clockwise order as the 2D view).
+// above my seat looking across the table (or, in first person, at my character's eyes). Seat parameters come from
+// ./shape (same clockwise order as the 2D view). Every player is a procedural 3D character (./models, ./figure).
 import * as THREE from 'three';
 import type { SeatView, View } from '../../game/types';
 import type { EmoteAnim } from '../../game/emotes';
@@ -15,6 +16,9 @@ import { ovalPoints, ovalOff, seatParams } from './shape';
 import { Tweens, ease } from './tween';
 import { Chips, newStack, type Stack } from './chips';
 import { Label } from './labels';
+import { Kit, type Look, type Expr } from './models';
+import { Figure, type ClipData } from './figure';
+import { parseAvatar } from '../../theme/characters';
 
 type V3 = { x: number; y: number; z: number };
 const PI = Math.PI;
@@ -28,18 +32,15 @@ interface CardObj {
 interface SeatGeo { t: number; stand: V3; cards: V3; yaw: number; bet: V3; stack: V3; cup: V3; dealer: V3; nx: number; nz: number }
 
 interface SeatObj {
-  root: THREE.Group; bill: THREE.Group; pose: THREE.Group;
-  ava: THREE.Mesh; avaMat: THREE.MeshBasicMaterial; avaCanvas: HTMLCanvasElement; avaTex: THREE.CanvasTexture; avaKey: string; avaLoad: number;
-  body: THREE.Mesh; bodyMat: THREE.MeshStandardMaterial;
+  root: THREE.Group; bill: THREE.Group;
+  fig: Figure | null; figKey: string;
   ring: THREE.Mesh; ringMat: THREE.MeshBasicMaterial; glow: THREE.Mesh;
-  shades: THREE.Mesh; hood: THREE.Mesh;
   cup: THREE.Group; protector: THREE.Mesh; empty: THREE.Mesh;
   plate: Label; tag: Label; cap: Label; amt: Label; capT: number;
   cards: [CardObj, CardObj];
   bet: Stack; stack: Stack;
   dealt: number; mucked: number; showUp: number;
-  moodOverride: Mood | null; moodUntil: number;
-  pid: string; shadesOn: boolean; hoodOn: boolean;
+  pid: string;
 }
 
 export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
@@ -59,7 +60,8 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(pal.bg);
-  scene.fog = new THREE.Fog(pal.bg, 10, 24);
+  const fogO = new THREE.Fog(pal.bg, 10, 24);
+  scene.fog = fogO;
   const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 60);
   const tweens = new Tweens();
   const disposables: { dispose(): void }[] = [];
@@ -238,11 +240,13 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
   let dealerSeat = -1;
 
   // ---------- seats ----------
-  const AVA_W = 0.78, AVA_H = AVA_W * 352 / 256, AVA_Y = 0.5, HEAD_Y = AVA_Y + (176 - 124) / 352 * AVA_H, HEAD_R = 120 / 256 * AVA_W;
-  const avaGeo = keep(new THREE.PlaneGeometry(AVA_W, AVA_H));
+  let fp = !!opts.firstPerson;
+  const kit = new Kit(opts.theme, fonts.ui, () => { dirty = true; });
+  /** Characters are modelled about 1 unit tall; they sit a little larger than that at this table. */
+  const FIG_SCALE = 1.2;
+  const HEAD_R = 0.36;
   const ringGeo = keep(new THREE.RingGeometry(HEAD_R + 0.02, HEAD_R + 0.06, 64, 1, PI / 2, PI * 2));
   const glowGeo = keep(new THREE.PlaneGeometry(1.3, 1.3));
-  const bodyGeo = keep(new THREE.CapsuleGeometry(0.22, 0.26, 6, 16));
   const cupGeo = keep(new THREE.CylinderGeometry(0.075, 0.06, 0.17, 20, 1, true));
   const cupBottom = keep(new THREE.CircleGeometry(0.06, 20));
   const liquidGeo = keep(new THREE.CircleGeometry(0.07, 20));
@@ -253,25 +257,38 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
   const protMat = keep(new THREE.MeshStandardMaterial({ color: pal.accent, roughness: 0.3, metalness: 0.8 }));
   const emptyMat = keep(new THREE.MeshBasicMaterial({ color: pal.accentHi, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false }));
 
-  const shadesC = newCanvas(256, 96);
+  // a pendant lamp over the table (first person only: it would block the overhead camera)
+  const lamp = new THREE.Group();
   {
-    const g = shadesC.getContext('2d')!;
-    g.fillStyle = '#0c0c0e';
-    for (const x of [20, 136]) { rrect(g, x, 18, 100, 58, 26); g.fill(); }
-    g.fillRect(112, 30, 32, 10);
-    g.fillStyle = 'rgba(255,255,255,0.35)';
-    for (const x of [36, 152]) { rrect(g, x, 26, 34, 12, 6); g.fill(); }
+    const shade = new THREE.Mesh(keep(new THREE.LatheGeometry([0.05, 0.18, 0.42, 0.62].map((r, i) => new THREE.Vector2(r, 0.36 - i * 0.12)), 32)),
+      keep(new THREE.MeshStandardMaterial({ color: pal.theme === 'boysclub' ? '#1d3a1a' : '#173b33', roughness: 0.5, metalness: 0.3, side: THREE.DoubleSide, emissive: pal.theme === 'boysclub' ? '#0a1a08' : '#081a16' })));
+    const bulb = new THREE.Mesh(keep(new THREE.SphereGeometry(0.1, 16, 10)), keep(new THREE.MeshBasicMaterial({ color: '#fff3cf' })));
+    bulb.position.y = 0.02;
+    const cord = new THREE.Mesh(keep(new THREE.CylinderGeometry(0.012, 0.012, 3, 6)), keep(new THREE.MeshBasicMaterial({ color: '#111111' })));
+    cord.position.y = 1.85;
+    lamp.add(shade, bulb, cord);
+    lamp.position.set(0, 2.75, 0);
+    lamp.visible = false;
+    scene.add(lamp);
   }
-  const shadesTex = keep(makeCanvasTexture(shadesC, { mips: false }));
-  const hoodC = newCanvas(256, 256);
+  // a dim room around the table, so looking up from the chair isn't into a void
+  const wallC = newCanvas(64, 256);
   {
-    const g = hoodC.getContext('2d')!;
+    const g = wallC.getContext('2d')!;
     const grd = g.createLinearGradient(0, 0, 0, 256);
-    grd.addColorStop(0, '#3a3d44'); grd.addColorStop(1, '#202227');
-    g.fillStyle = grd;
-    g.beginPath(); g.moveTo(20, 256); g.bezierCurveTo(0, 60, 70, 0, 128, 0); g.bezierCurveTo(186, 0, 256, 60, 236, 256); g.closePath(); g.fill();
+    const top = pal.theme === 'boysclub' ? '#0c160b' : '#140c08', mid = pal.theme === 'boysclub' ? '#1b2e17' : '#2a1a12', low = pal.theme === 'boysclub' ? '#24361f' : '#3a2417';
+    grd.addColorStop(0, top); grd.addColorStop(0.55, mid); grd.addColorStop(0.62, pal.theme === 'boysclub' ? '#f7931a' : '#c9a15b'); grd.addColorStop(0.635, low); grd.addColorStop(1, '#0a0705');
+    g.fillStyle = grd; g.fillRect(0, 0, 64, 256);
+    g.fillStyle = 'rgba(0,0,0,0.18)'; for (let x = 0; x < 64; x += 16) g.fillRect(x, 165, 2, 91);
   }
-  const hoodTex = keep(makeCanvasTexture(hoodC, { mips: false }));
+  const wallTex = keep(makeCanvasTexture(wallC, { mips: false }));
+  wallTex.wrapS = THREE.RepeatWrapping; wallTex.repeat.set(24, 1);
+  const walls = new THREE.Mesh(keep(new THREE.CylinderGeometry(10, 10, 7, 48, 1, true)), keep(new THREE.MeshBasicMaterial({ map: wallTex, side: THREE.BackSide, fog: false })));
+  walls.position.y = 1.85; walls.visible = false;
+  scene.add(walls);
+  const lampLight = new THREE.PointLight(0xffe2b0, 0, 9, 1.6);
+  lampLight.position.set(0, 2.6, 0);
+  scene.add(lampLight);
 
   let geo: SeatGeo[] = [];
   let seatCount = 0, anchor = 0, spectator = false;
@@ -299,55 +316,95 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
   }
 
   function makeSeat(): SeatObj {
-    const root = new THREE.Group(), bill = new THREE.Group(), pose = new THREE.Group();
-    root.add(bill); bill.add(pose);
-    scene.add(root);
-    const avaCanvas = newCanvas(256, 352);
-    const avaTex = makeCanvasTexture(avaCanvas);
-    const avaMat = new THREE.MeshBasicMaterial({ map: avaTex, transparent: true, alphaTest: 0.04 });
-    const ava = new THREE.Mesh(avaGeo, avaMat); ava.position.y = AVA_Y;
-    // chair back behind the figure
-    const bodyMat = new THREE.MeshStandardMaterial({ color: pal.theme === 'boysclub' ? '#3a2410' : '#3a2218', roughness: 0.55, transparent: true });
-    const body = new THREE.Mesh(bodyGeo, bodyMat); body.position.set(0, 0.36, -0.2); body.scale.set(1.55, 1.05, 0.35);
+    const root = new THREE.Group(), bill = new THREE.Group();
+    scene.add(root, bill);
     const ringMat = new THREE.MeshBasicMaterial({ color: pal.accentHi, side: THREE.DoubleSide });
-    const ring = new THREE.Mesh(ringGeo, ringMat); ring.position.set(0, HEAD_Y, 0.004); ring.visible = false;
+    const ring = new THREE.Mesh(ringGeo, ringMat); ring.visible = false;
     const glow = new THREE.Mesh(glowGeo, new THREE.MeshBasicMaterial({ map: glowTex, color: pal.accentHi, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.85 }));
-    glow.position.set(0, HEAD_Y, -0.02); glow.visible = false;
-    const shades = new THREE.Mesh(keep(new THREE.PlaneGeometry(0.4, 0.15)), new THREE.MeshBasicMaterial({ map: shadesTex, transparent: true }));
-    shades.position.set(0, HEAD_Y + 0.03, 0.01); shades.visible = false;
-    const hood = new THREE.Mesh(keep(new THREE.PlaneGeometry(0.84, 0.84)), new THREE.MeshStandardMaterial({ map: hoodTex, transparent: true, roughness: 0.9 }));
-    hood.position.set(0, HEAD_Y - 0.05, -0.03); hood.visible = false;
-    pose.add(glow, body, hood, ava, ring, shades);
+    glow.position.z = -0.32; glow.visible = false;
+    ring.position.z = -0.2;
+    bill.add(glow, ring);
     const cup = makeCup();
     const protector = new THREE.Mesh(protGeo, protMat); protector.visible = false; scene.add(protector);
     const empty = new THREE.Mesh(emptyGeo, emptyMat); empty.rotation.x = -PI / 2; empty.visible = false; scene.add(empty);
     const plate = new Label('plate', 0.4, pal, fonts), tag = new Label('tag', 0.26, pal, fonts), cap = new Label('cap', 0.24, pal, fonts), amt = new Label('amount', 0.21, pal, fonts);
     for (const l of [plate, tag, cap, amt]) { l.sprite.renderOrder = 11; (l.sprite.material as THREE.SpriteMaterial).depthTest = false; scene.add(l.sprite); l.sprite.visible = false; }
     const s: SeatObj = {
-      root, bill, pose, ava, avaMat, avaCanvas, avaTex, avaKey: '', avaLoad: 0, body, bodyMat, ring, ringMat, glow, shades, hood, cup, protector, empty,
+      root, bill, fig: null, figKey: '', ring, ringMat, glow, cup, protector, empty,
       plate, tag, cap, amt, capT: 0, cards: [makeCard(geoSeat), makeCard(geoSeat)], bet: newStack(), stack: newStack(),
-      dealt: -1, mucked: -1, showUp: -1, moodOverride: null, moodUntil: 0, pid: '', shadesOn: false, hoodOn: false,
+      dealt: -1, mucked: -1, showUp: -1, pid: '',
     };
-    ava.userData.seat = seats.length; empty.userData.seat = seats.length;
+    empty.userData.seat = seats.length;
     return s;
   }
 
+  // ---------- characters ----------
+  const hash = (str: string) => { let x = 2166136261; for (let i = 0; i < str.length; i++) { x ^= str.charCodeAt(i); x = Math.imul(x, 16777619); } return x >>> 0; };
+  const chipColor = pal.theme === 'boysclub' ? '#f7931a' : '#b3261e';
+  let detail: 0 | 1 = 0;
+  function lookOf(i: number, sv: SeatView): Look {
+    if (opts.theme === 'boysclub') {
+      const a = parseAvatar(opts.avatar(i)) || { base: 'pepe', hat: '', glasses: '', outfit: '', extra: '', watch: '' };
+      return { kind: 'char', ...a };
+    }
+    return { kind: 'person', color: opts.avatarColor(i), seed: hash(sv.pid || sv.name), initials: opts.initials(sv.name) };
+  }
+  function setFigure(i: number, sv: SeatView) {
+    const s = seats[i];
+    const look = lookOf(i, sv);
+    const key = JSON.stringify(look) + detail;
+    if (s.figKey === key && s.fig) return;
+    const keepShades = s.fig?.shades && s.pid === sv.pid, keepHood = s.fig?.hood && s.pid === sv.pid;
+    s.fig?.dispose();
+    s.figKey = key;
+    const f = new Figure(kit, look, detail, chipColor, FIG_SCALE);
+    f.hit.userData.seat = i;
+    s.root.add(f.root);
+    f.setOutline(detail === 0);
+    if (keepShades) f.setShades(true);
+    if (keepHood) f.setHood(true);
+    s.fig = f;
+    spotsFor(i);
+  }
+  /** Hand targets for seat i, in world space. */
+  function spotsFor(i: number) {
+    const s = seats[i], f = s.fig, g = G(i);
+    if (!f || !g) return;
+    s.root.updateMatrixWorld(true);
+    const me = isMe(i);
+    const c0 = me ? MY.cards[0] : cardSpot(i, 0), c1 = me ? MY.cards[1] : cardSpot(i, 1);
+    const V = (p: V3) => new THREE.Vector3(p.x, p.y, p.z);
+    f.setSpots({
+      cards: new THREE.Vector3((c0.x + c1.x) / 2, 0.03, (c0.z + c1.z) / 2), stack: V({ ...(me ? MY.stack : g.stack), y: 0.04 }), bet: V({ ...(me ? MY.bet : g.bet), y: 0.04 }),
+      cup: V(me ? MY.cup : g.cup), pot: V(POT), dealer: new THREE.Vector3(0, 0.05, -B - 0.1),
+    });
+  }
+
   function computeGeo(n: number) {
-    const ts = seatParams(A, B, n, spectator ? 0.5 : 0);
+    const ts = seatParams(A, B, n, spectator ? 0.5 : 0, fp && !spectator ? 0.2 : 0);
     geo = ts.map((t) => {
       const o = ovalOff(t, A, B, 0);
       const at = (off: number, tan = 0, y = 0.015): V3 => { const p = ovalOff(t, A, B, off); return { x: p.x + p.tx * tan, y, z: p.z + p.tz * tan }; };
       return {
         t, nx: o.nx, nz: o.nz, yaw: Math.atan2(o.nx, o.nz),
-        stand: at(0.78, 0, 0), cards: at(-0.42, 0, 0.02), bet: at(-0.72, 0.12), stack: at(-0.2, -0.42), cup: at(0.3, 0.5, 0.33), dealer: at(-0.55, 0.42, 0.035),
+        stand: at(0.8, 0, 0), cards: at(-0.3, 0, 0.02), bet: at(-0.72, 0.12), stack: at(-0.2, -0.42), cup: at(0.3, 0.5, 0.33), dealer: at(-0.55, 0.42, 0.035),
       };
     });
     const me = ovalOff(PI / 2, A, B, 0);
-    MY = {
+    MY = fp ? {
+      // first person: cards just inside the rail in front of my hands, chips to the right, drink on the rail to the left
+      cards: [{ x: -0.13, y: 0.03, z: me.z - 0.42 }, { x: 0.13, y: 0.035, z: me.z - 0.42 }],
+      bet: { x: 0.0, y: 0.015, z: me.z - 1.0 }, stack: { x: 0.5, y: 0.015, z: me.z - 0.32 }, cup: { x: -0.5, y: 0.33, z: me.z + 0.42 },
+      cap: { x: 0, y: 0.95, z: me.z - 1.3 },
+    } : {
       cards: [{ x: -0.27, y: 0.06, z: me.z - 0.55 }, { x: 0.27, y: 0.07, z: me.z - 0.55 }],
       bet: { x: 0.0, y: 0.015, z: me.z - 1.15 }, stack: { x: 0.95, y: 0.015, z: me.z - 0.38 }, cup: { x: -1.0, y: 0.33, z: me.z + 0.3 },
       cap: { x: 0, y: 1.05, z: me.z - 0.9 },
     };
+    for (const c of mine) c.tilt.scale.setScalar(fp ? 0.5 : 1);
+    // labels near the camera would be huge in first person
+    for (const l of [myLabel, myCap]) l.setScale(fp ? 0.45 : 1);
+    for (const st of seats) { st.tag.setScale(fp ? 0.8 : 1); st.cap.setScale(fp ? 0.8 : 1); }
     POT = { x: 0, y: 0.015, z: portrait ? 0.55 : 0.42 };
     myGlow.position.set(0, 0.012, me.z - 0.55);
     myCup.position.set(MY.cup.x, MY.cup.y, MY.cup.z);
@@ -363,6 +420,10 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
       const s = seats[i], g = G(i);
       if (!g) continue;
       s.root.position.set(g.stand.x, 0, g.stand.z);
+      // facing the table; in the overhead view they turn partly towards the camera so faces stay visible
+      let yaw = g.yaw + PI;
+      if (!fp) { const toCam = Math.atan2(-g.stand.x, B + 6 - g.stand.z); let d = toCam - yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); yaw += Math.max(-1.0, Math.min(1.0, d * 0.55)); }
+      s.root.rotation.y = yaw;
       s.cup.position.set(g.cup.x, g.cup.y, g.cup.z);
       s.empty.position.set(g.stand.x - g.nx * 0.35, 0.02, g.stand.z - g.nz * 0.35);
       s.stack.x = g.stack.x; s.stack.y = g.stack.y; s.stack.z = g.stack.z;
@@ -370,11 +431,15 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
       if (isMe(i)) { s.stack.x = MY.stack.x; s.stack.z = MY.stack.z; s.bet.x = MY.bet.x; s.bet.z = MY.bet.z; }
       for (let k = 0; k < 2; k++) {
         const c = s.cards[k];
+        tweens.finish(c.root);
         if (!c.root.visible) continue;
         const p = cardSpot(i, k);
         place(c, p, s.showUp === lastHandId ? Math.atan2(-p.x, B + 6 - p.z) : g.yaw, s.showUp === lastHandId ? 1.05 : 0);
       }
+      spotsFor(i);
     }
+    if (!spectator) for (let k = 0; k < 2; k++) { tweens.finish(mine[k].root); if (mine[k].root.visible) place(mine[k], MY.cards[k], k ? -0.08 : 0.08, fp ? 0.3 : 0.55); }
+    myCup.position.set(MY.cup.x, MY.cup.y, MY.cup.z);
     dirty = true;
   }
 
@@ -386,56 +451,24 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
     return { x: g.cards.x + tx * (k ? spread : -spread) + (up ? g.nx * 0.1 : 0), y: g.cards.y + k * 0.004 + (up ? 0.22 : 0), z: g.cards.z + tz * (k ? spread : -spread) + (up ? g.nz * 0.1 : 0) };
   }
 
-  // ---------- avatar textures ----------
-  const headC = newCanvas(256, 256);
-  /** Seated figure: shoulders in the player's colour with the round portrait (Pepe character / initials) as the head. */
-  function drawFigure(c: HTMLCanvasElement, img: HTMLImageElement | null, color: string, initials: string) {
-    const g = c.getContext('2d')!;
-    g.clearRect(0, 0, 256, 352);
-    const base = new THREE.Color(color), dark = base.clone().multiplyScalar(0.55), mid = base.clone().multiplyScalar(0.8);
-    const grd = g.createLinearGradient(0, 220, 0, 352);
-    grd.addColorStop(0, '#' + mid.getHexString()); grd.addColorStop(1, '#' + dark.getHexString());
-    g.fillStyle = grd;
-    g.beginPath();
-    g.moveTo(8, 352); g.bezierCurveTo(8, 262, 40, 226, 128, 222); g.bezierCurveTo(216, 226, 248, 262, 248, 352); g.closePath();
-    g.fill();
-    g.strokeStyle = 'rgba(0,0,0,0.25)'; g.lineWidth = 3; g.stroke();
-    // collar
-    g.fillStyle = 'rgba(255,255,255,0.18)';
-    g.beginPath(); g.moveTo(98, 226); g.lineTo(128, 268); g.lineTo(158, 226); g.closePath(); g.fill();
-    drawAvatar(headC, pal, fonts, img, color, initials);
-    g.drawImage(headC, 4, 176 - 124 - 4 - 0, 248, 248);
-  }
-  const imgCache = new Map<string, HTMLImageElement>();
-  function setAvatar(i: number, sv: SeatView, mood: Mood) {
-    const s = seats[i];
-    const svg = opts.avatarSvg(i, mood);
-    const color = opts.avatarColor(i);
-    const k = (svg ? svg.length + ':' + svg.slice(-80) : 'i' + sv.name) + color + mood;
-    if (s.avaKey === k) return;
-    s.avaKey = k;
-    const draw = (img: HTMLImageElement | null) => {
-      if (s.avaKey !== k) return;
-      drawFigure(s.avaCanvas, img, color, opts.initials(sv.name));
-      s.avaTex.needsUpdate = true; dirty = true;
-    };
-    if (!svg) { draw(null); return; }
-    const hit = imgCache.get(svg);
-    if (hit?.complete && hit.naturalWidth) { draw(hit); return; }
-    const img = new Image();
-    img.decoding = 'async';
-    img.onload = () => { imgCache.set(svg, img); if (imgCache.size > 80) imgCache.delete(imgCache.keys().next().value!); draw(img); };
-    img.onerror = () => draw(null);
-    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg.replace('<svg ', '<svg width="256" height="256" '));
-    if (!s.avaLoad) { s.avaLoad = 1; draw(null); }
-  }
-
   // ---------- camera ----------
   let yawOff = 0, pitchOff = 0, dist = 7, fitDist = 7, basePitch = 0.68, target = new THREE.Vector3(0, 0, -0.35);
   let introK = 1;
+  const FP_PITCH = -0.26;
   function fit() {
     const w = container.clientWidth || 1, h = container.clientHeight || 1;
     camera.aspect = w / h;
+    if (fp) {
+      // first person: a ~90 degree horizontal field of view (narrower on tall phones, where it is capped vertically)
+      camera.clearViewOffset();
+      camera.fov = Math.max(50, Math.min(84, (2 * Math.atan(Math.tan(0.72) / camera.aspect) * 180) / PI));
+      camera.near = 0.04;
+      // the action dock covers the bottom of tall screens: lift the picture a little
+      camera.setViewOffset(w, h, 0, h * (camera.aspect < 0.8 ? 0.07 : 0.06), w, h);
+      camera.updateProjectionMatrix();
+      return;
+    }
+    camera.near = 0.1;
     camera.fov = camera.aspect < 0.8 ? 52 : camera.aspect < 1.2 ? 48 : 40;
     target.set(0, 0, portrait ? -0.35 : -0.25);
     camera.clearViewOffset();
@@ -444,7 +477,7 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
     for (let v = 0; v < geo.length; v++) {
       if (!spectator && v === 0) continue;
       const g = geo[v];
-      for (const dx of [-0.36, 0.36]) pts.push(new THREE.Vector3(g.stand.x + dx, 1.08, g.stand.z), new THREE.Vector3(g.stand.x + dx, 0.15, g.stand.z));
+      for (const dx of [-0.36, 0.36]) pts.push(new THREE.Vector3(g.stand.x + dx, 1.25, g.stand.z), new THREE.Vector3(g.stand.x + dx, 0.15, g.stand.z));
     }
     for (const c of MY.cards) pts.push(new THREE.Vector3(c.x, 0.05, c.z + 0.32));
     pts.push(new THREE.Vector3(-A - 0.3, 0, 0), new THREE.Vector3(A + 0.3, 0, 0));
@@ -480,26 +513,40 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
     camera.position.set(target.x + d * Math.sin(yaw) * Math.cos(pitch), target.y + d * Math.sin(pitch), target.z + d * Math.cos(yaw) * Math.cos(pitch));
     camera.lookAt(target);
   }
+  const eyeV = new THREE.Vector3();
   function applyCam() {
+    if (fp) {
+      const f = !spectator ? seats[anchor]?.fig : null;
+      if (f) { f.eyeWorld(eyeV); eyeV.y += 0.12; eyeV.z += 0.26; }
+      else { const me = ovalOff(PI / 2, A, B, 0.7); eyeV.set(me.x, 0.82, me.z); }
+      const k = introK;
+      camera.position.set(eyeV.x, eyeV.y + (1 - k) * 1.2, eyeV.z + (1 - k) * 1.0);
+      camera.rotation.set(FP_PITCH + pitchOff - (1 - k) * 0.5, yawOff, 0, 'YXZ');
+      camera.updateMatrixWorld();
+      for (const s of seats) s.bill.quaternion.copy(camera.quaternion);
+      return;
+    }
     const k = introK;
     const pitch = basePitch + pitchOff + (1 - k) * (1.42 - basePitch);
     const d = dist * (1 + (1 - k) * 0.55);
     placeCam(d, Math.min(1.5, pitch), yawOff + (1 - k) * 0.5);
     // figures face the camera (screen-aligned, but kept upright)
     camera.updateMatrixWorld();
-    const e = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ');
-    for (const s of seats) s.bill.rotation.set(e.x * 0.85, e.y, 0, 'YXZ');
+    for (const s of seats) s.bill.quaternion.copy(camera.quaternion);
   }
 
   // ---------- size ----------
+  let builtFp = fp;
   function resize() {
     const w = container.clientWidth, h = container.clientHeight;
     if (!w || !h) return;
     renderer.setSize(w, h, false);
     const p = w / h < 1.05;
-    if (p !== portrait || !tableGroup.children.length) {
-      portrait = p;
-      if (portrait) { A = 1.55; B = 2.85; } else { A = 2.8; B = 1.85; }
+    if (p !== portrait || fp !== builtFp || !tableGroup.children.length) {
+      portrait = p; builtFp = fp;
+      // first person uses a rounder table so more of the players sit in front of you
+      if (fp) { if (portrait) { A = 1.7; B = 2.1; } else { A = 2.3; B = 1.7; } }
+      else if (portrait) { A = 1.55; B = 2.85; } else { A = 2.8; B = 1.85; }
       buildTable();
       if (seatCount) { computeGeo(seatCount); positionSeats(); }
       boardShown = Math.min(boardShown, 5);
@@ -536,7 +583,6 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
     const newHand = !!hand && hand.id !== lastHandId;
     const animate = !!prev;
     const winners = new Set<number>(r ? Object.entries(r.payouts).filter(([s, a]) => a > 0 && r.pots.some((p) => p.winners.includes(+s) && (p.eligible > 1 || r.uncontested))).map(([s]) => +s) : []);
-    const now = performance.now();
 
     // ----- new hand: clear the table and deal -----
     if (newHand) {
@@ -554,7 +600,7 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
         c.up = false; c.flip.rotation.y = PI; c.flip.position.y = 0; setFace(c, null); c.root.scale.setScalar(1);
         const to = isMe(i) ? MY.cards[round] : cardSpot(i, round);
         const yaw = isMe(i) ? (round ? -0.08 : 0.08) : G(i).yaw;
-        const tilt = isMe(i) ? 0.55 : 0;
+        const tilt = isMe(i) ? (fp ? 0.3 : 0.55) : 0;
         if (animate) { flyCard(c, to, yaw, tilt, d * 0.09); d++; }
         else { place(c, to, yaw, tilt); c.root.visible = true; }
         s.dealt = hand!.id; s.mucked = -1; s.showUp = -1;
@@ -590,13 +636,18 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
 
     // ----- seats -----
     let actingDeadline = false;
+    // simpler models (no ink outlines, fewer segments) for big tables
+    const occupied = v.seats.filter(Boolean).length;
+    detail = occupied > 6 ? 1 : 0;
+    const actor = live && hand!.toAct >= 0 && v.seats[hand!.toAct] ? hand!.toAct : -1;
     for (let i = 0; i < n; i++) {
       const s = seats[i], sv = v.seats[i], g = G(i), me = isMe(i);
       const pv = prev?.seats[i] || null;
-      if (sv?.pid !== s.pid) { s.pid = sv?.pid || ''; s.shadesOn = s.hoodOn = false; s.shades.visible = s.hood.visible = false; }
+      if (sv && sv.pid !== s.pid && s.fig) { s.fig.dispose(); s.fig = null; s.figKey = ''; }
+      s.pid = sv?.pid || '';
       const acting = live && hand!.toAct === i && !!sv;
-      // avatar standee (not for my own seat: that's the camera)
-      s.root.visible = !!sv && !me;
+      // my own character only shows in first person (the overhead camera sits behind my seat)
+      s.root.visible = !!sv && (!me || fp);
       s.cup.visible = !!sv && !me;
       const emptyAct = !sv ? opts.emptyAction(i) : null;
       s.empty.visible = !sv && !me && !!emptyAct;
@@ -607,10 +658,19 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
         for (const c of s.cards) c.root.visible = false;
         continue;
       }
-      const mood: Mood = s.moodOverride && now < s.moodUntil ? s.moodOverride : winners.has(i) ? 'happy' : sv.busted ? 'sad' : 'normal';
-      if (!me) setAvatar(i, sv, mood);
+      setFigure(i, sv);
+      const f = s.fig!;
+      f.setFirstPerson(me && fp);
+      f.setMood(winners.has(i) ? 'happy' : sv.busted ? 'sad' : null);
+      f.setState({ folded: sv.folded && live, out: sv.sittingOut || sv.busted, acting });
+      lookTargets[i] = actor === i ? -2 : actor;
+      if (animate && pv && ph && live) {
+        if (sv.bet > pv.bet) f.play(sv.allIn ? 'allin' : 'bet');
+        else if (sv.folded && !pv.folded) f.play('fold');
+        else if (sv.last === 'Check' && pv.last !== 'Check') f.play('check');
+      }
+      if (animate && r && ph && !ph.result && winners.has(i)) f.play('win');
       const dim = (sv.folded && live) || sv.sittingOut || sv.busted;
-      s.avaMat.opacity = dim ? 0.5 : 1; s.bodyMat.opacity = dim ? 0.5 : 1;
       s.ring.visible = acting && !me && !!hand!.deadline;
       s.glow.visible = acting && !me;
       if (acting && hand!.deadline) actingDeadline = true;
@@ -628,7 +688,7 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
       if (me) {
         if (tagText && tone === 'win') { s.tag.set({ style: 'tag', line1: tagText, tone }); label3(s.tag, { x: 0, y: 0.5, z: MY.cards[0].z - 0.15 }, true); }
         else s.tag.sprite.visible = false;
-      } else if (tagText) { s.tag.set({ style: 'tag', line1: tagText, tone }); label3(s.tag, { x: head.x, y: 1.3, z: head.z }, true); }
+      } else if (tagText) { s.tag.set({ style: 'tag', line1: tagText, tone }); label3(s.tag, { x: head.x, y: 1.5, z: head.z }, true); }
       else s.tag.sprite.visible = false;
 
       // hole cards
@@ -646,7 +706,7 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
           else { cards[0].up = cards[1].up = up; cards[0].flip.rotation.y = cards[1].flip.rotation.y = up ? 0 : PI; }
           const showHint = !!myCards && !up && !sv.folded && live && !spectator;
           myLabel.set({ style: 'hint', line1: 'Tap to peek' });
-          label3(myLabel, { x: 0, y: 0.22, z: MY.cards[0].z + 0.42 }, showHint);
+          label3(myLabel, fp ? { x: 0, y: 0.13, z: MY.cards[0].z - 0.02 } : { x: 0, y: 0.22, z: MY.cards[0].z + 0.42 }, showHint);
         } else if (sv.cards && s.showUp !== hand.id && s.mucked !== hand.id) {
           s.showUp = hand.id;
           setFace(cards[0], sv.cards[0]); setFace(cards[1], sv.cards[1] ?? null);
@@ -750,83 +810,73 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
     l.set({ style: 'cap', line1: text });
     const sp = seats[i].root.position;
     // pulled in towards the middle so captions of side seats stay on screen
-    const p = me ? MY.cap : { x: sp.x * 0.5, y: 1.25, z: sp.z * 0.8 };
+    const p = me ? MY.cap : { x: sp.x * 0.5, y: 1.4, z: sp.z * 0.8 };
     label3(l, p, true);
     const mat = l.sprite.material as THREE.SpriteMaterial;
     tweens.add({ key: l, dur: 2.6, ease: ease.linear, update: (k) => { mat.opacity = k < 0.08 ? k / 0.08 : k > 0.82 ? (1 - k) / 0.18 : 1; l.sprite.position.y = p.y + k * 0.12; }, done: () => { l.sprite.visible = false; mat.opacity = 1; } });
   }
-  const osc = (pose: THREE.Object3D, dur: number, fn: (k: number) => void) =>
-    tweens.add({ key: pose, dur, ease: ease.linear, update: (k) => { pose.rotation.set(0, 0, 0); pose.position.set(0, 0, 0); pose.scale.set(1, 1, 1); fn(k); } });
   const env = (k: number) => Math.sin(k * PI);
+  const lookTargets: number[] = [];
+  const BOARD_C = new THREE.Vector3(0, 0.05, -0.1);
+  const tmpW = new THREE.Vector3();
+  /** Where seat i's face is (world): for me, the camera in the overhead view. */
+  function faceOf(i: number, out: THREE.Vector3) {
+    if (isMe(i) && !fp) return out.copy(camera.position);
+    const f = seats[i]?.fig;
+    return f ? f.headWorld(out) : out.copy(BOARD_C);
+  }
 
-  function coinFly(i: number, coin: 'btc' | 'doge') {
-    const c = newCanvas(128, 128), g = c.getContext('2d')!;
-    const doge = coin === 'doge';
-    const grd = g.createRadialGradient(48, 44, 6, 64, 64, 64);
-    grd.addColorStop(0, doge ? '#fff2b8' : '#ffd08a'); grd.addColorStop(1, doge ? '#c9a227' : '#e07f0c');
-    g.fillStyle = grd; g.beginPath(); g.arc(64, 64, 62, 0, PI * 2); g.fill();
-    g.lineWidth = 6; g.strokeStyle = doge ? '#a8841a' : '#b35f00'; g.beginPath(); g.arc(64, 64, 52, 0, PI * 2); g.stroke();
-    g.fillStyle = '#fff8e6'; g.font = `800 70px ${fonts.ui}`; g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.save(); g.translate(64, 68); if (!doge) g.rotate(0.2); g.fillText(doge ? 'Ð' : '₿', 0, 0); g.restore();
-    const tex = makeCanvasTexture(c, { mips: false });
-    const side = new THREE.MeshStandardMaterial({ color: doge ? '#c9a227' : '#e07f0c', metalness: 0.6, roughness: 0.3 });
-    const face = new THREE.MeshStandardMaterial({ map: tex, metalness: 0.4, roughness: 0.35 });
-    const geoC = new THREE.CylinderGeometry(0.12, 0.12, 0.025, 28);
-    const m = new THREE.Mesh(geoC, [side, face, face]);
+  function coinFly(from: THREE.Vector3, coin: 'btc' | 'doge') {
+    const m = new THREE.Mesh(kit.coin(coin === 'doge', 0.12), kit.toon);
+    m.visible = false;
     scene.add(m);
-    const from = isMe(i) ? { x: MY.stack.x, y: 0.1, z: MY.stack.z } : { x: G(i).stack.x, y: 0.1, z: G(i).stack.z };
     const to = { x: 0, y: 0.05, z: -B - 0.1 };
-    tweens.add({ dur: 1.1, ease: ease.inOutSine, update: (k) => {
-      m.position.set(from.x + (to.x - from.x) * k, from.y + Math.sin(k * PI) * 0.9, from.z + (to.z - from.z) * k);
+    tweens.add({ dur: 1.1, ease: ease.inOutSine, begin: () => { m.visible = true; }, update: (k) => {
+      m.position.set(from.x + (to.x - from.x) * k, from.y + (to.y - from.y) * k + Math.sin(k * PI) * 0.9, from.z + (to.z - from.z) * k);
       m.rotation.set(PI / 2 * Math.min(1, k * 3), k * 10, 0);
-      m.scale.setScalar(k > 0.85 ? (1 - k) / 0.15 + 0.01 : 1);
-    }, done: () => { scene.remove(m); geoC.dispose(); side.dispose(); face.dispose(); tex.dispose(); } });
+      m.scale.setScalar(k > 0.85 ? (1 - k) / 0.15 + 0.01 : 0.4 + 0.6 * Math.min(1, k * 4));
+    }, done: () => { scene.remove(m); } });
   }
 
   function emote(i: number, id: EmoteAnim, text: string, extra: { target?: number; coin?: 'btc' | 'doge'; toggled?: boolean } = {}) {
     if (i < 0 || i >= seats.length || !prev?.seats[i]) return;
-    const s = seats[i], me = isMe(i), pose = s.pose;
+    const s = seats[i], me = isMe(i), f = s.fig;
     caption(i, text);
     const cards = me ? mine : s.cards;
     const stack = s.stack;
-    const wobble = (dur: number, amp = 1) => tweens.add({ key: stack, dur, ease: ease.linear, update: (k) => { stack.wob = env(k) * amp; }, done: () => { stack.wob = 0; } });
+    const wobble = (dur: number, amp = 1, delay = 0) => tweens.add({ key: stack, dur, delay, ease: ease.linear, update: (k) => { stack.wob = env(k) * amp; }, done: () => { stack.wob = 0; } });
     const cardsVisible = cards.some((c) => c.root.visible) && !cards.some((c) => c.up && !me);
-    const cardLift = (dur: number, amp: number, osc2 = false) => { if (!cardsVisible) return; cards.forEach((c, k) => { const t0 = c.tilt.rotation.x, y0 = c.root.position.y; tweens.add({ key: c.tilt, dur, delay: k * 0.05, ease: ease.linear, update: (q) => { c.tilt.rotation.x = t0 + env(q) * amp * (osc2 ? Math.abs(Math.sin(q * PI * 3)) : 1); c.root.position.y = y0 + env(q) * 0.03; } }); }); };
+    const cardLift = (dur: number, amp: number, osc2 = false, delay = 0.25) => { if (!cardsVisible) return; cards.forEach((c, k) => { const t0 = c.tilt.rotation.x, y0 = c.root.position.y; tweens.add({ key: c.tilt, dur, delay: delay + k * 0.05, ease: ease.linear, update: (q) => { c.tilt.rotation.x = t0 + env(q) * amp * (osc2 ? Math.abs(Math.sin(q * PI * 3)) : 1); c.root.position.y = y0 + env(q) * 0.03; } }); }); };
+    const d: ClipData = {};
     switch (id) {
-      case 'riffle': wobble(1.6, 1); break;
-      case 'restack': wobble(1.2, 0.6); tweens.add({ key: 'rs' + i, dur: 1.4, ease: ease.linear, update: (k) => { stack.scale = 1 - env(k) * 0.12; }, done: () => { stack.scale = 1; } }); break;
-      case 'trick': flyStack({ x: stack.x, y: stack.y + 0.15, z: stack.z }, { x: stack.x, y: stack.y + 0.15, z: stack.z }, 1, 0, 1.2, { max: 1, spin: 0 }); { const f = flyers[flyers.length - 1]; tweens.add({ dur: 1.2, ease: ease.linear, update: (k) => { f.spin = k * PI * 6; f.y = stack.y + 0.15 + env(k) * 0.25; } }); } break;
-      case 'glance': if (!me) osc(pose, 1.4, (k) => { pose.rotation.x = env(k) * 0.35; }); break;
-      case 'splash': flyStack({ ...stack, y: 0.015 }, POT, Math.max(1, Math.round(stack.amount / 10)), 0, 0.9, { max: 4 }, true); break;
-      case 'tip': coinFly(i, extra.coin || 'btc'); break;
-      case 'recheck': cardLift(0.9, 0.45); break;
-      case 'hover': cardLift(1.8, 0.25, true); break;
-      case 'cardshuffle': if (cardsVisible) { const [a, b] = cards; const pa = a.root.position.clone(), pb = b.root.position.clone(); tweens.add({ key: a.tilt, dur: 1.0, ease: ease.linear, update: (k) => { const q = (1 - Math.cos(k * PI * 2)) / 2; a.root.position.lerpVectors(pa, pb, q); b.root.position.lerpVectors(pb, pa, q); a.root.position.y = pa.y + env(k * 2 % 1) * 0.02; } }); } break;
-      case 'protector': if (cardsVisible && !me) { const p = cards[0].root.position, q = cards[1].root.position; s.protector.position.set((p.x + q.x) / 2, 0.06, (p.z + q.z) / 2); s.protector.visible = true; const y0 = 0.06; tweens.add({ dur: 0.4, update: (k) => { s.protector.position.y = y0 + (1 - k) * 0.3; } }); } break;
-      case 'knock': if (!me) osc(pose, 0.7, (k) => { pose.position.y = -Math.abs(Math.sin(k * PI * 2)) * 0.06; }); wobble(0.5, 0.3); break;
-      case 'drum': if (!me) osc(pose, 1.4, (k) => { pose.rotation.z = Math.sin(k * PI * 14) * 0.03 * env(k); }); break;
-      case 'slam': if (!me) osc(pose, 0.9, (k) => { pose.position.y = k < 0.3 ? env(k / 0.3 / 2) * 0.18 : -env((k - 0.3) / 0.7) * 0.08; }); for (const t of [...seats.map((x) => x.stack), pot]) tweens.add({ key: t, dur: 0.6, delay: 0.25, ease: ease.linear, update: (k) => { t.wob = env(k) * 0.8; }, done: () => { t.wob = 0; } }); shake = 0.6; break;
-      case 'clap': if (!me) osc(pose, 1.2, (k) => { pose.scale.setScalar(1 + Math.abs(Math.sin(k * PI * 4)) * 0.06 * env(k)); }); break;
-      case 'sip': { const cup = me ? myCup : s.cup, home = cup.position.clone(), up = me ? new THREE.Vector3(home.x + 0.3, home.y + 0.6, home.z + 0.2) : new THREE.Vector3(s.root.position.x, 0.62, s.root.position.z); tweens.add({ key: cup, dur: 1.8, ease: ease.linear, update: (k) => { const q = ease.inOutCubic(Math.min(1, env(k) * 1.4)); cup.position.lerpVectors(home, up, q); cup.rotation.z = q * 0.5; }, done: () => { cup.position.copy(home); cup.rotation.z = 0; } }); break; }
-      case 'phone': if (!me) osc(pose, 2.2, (k) => { pose.rotation.x = Math.min(1, env(k) * 2) * 0.3; }); break;
-      case 'stare': if (!me && extra.target != null && seats[extra.target]) { const tp = isMe(extra.target) ? camera.position : seats[extra.target].root.position; const dx = tp.x - s.root.position.x, dz = tp.z - s.root.position.z; const want = Math.atan2(dx, dz) - s.bill.rotation.y; osc(pose, 2.0, (k) => { pose.rotation.y = Math.min(1, env(k) * 2.5) * Math.atan2(Math.sin(want), Math.cos(want)); pose.position.y = Math.min(1, env(k) * 2.5) * 0.04; }); } break;
-      case 'shades': if (!me) { s.shadesOn = extra.toggled ?? !s.shadesOn; s.shades.visible = s.shadesOn; osc(pose, 0.6, (k) => { pose.rotation.x = -env(k) * 0.15; }); } break;
-      case 'hoodie': if (!me) { s.hoodOn = extra.toggled ?? !s.hoodOn; s.hood.visible = s.hoodOn; osc(pose, 0.6, (k) => { pose.position.y = -env(k) * 0.05; }); } break;
-      case 'nod': if (!me) osc(pose, 1.0, (k) => { pose.rotation.x = Math.sin(k * PI * 4) * 0.22 * env(k); }); break;
-      case 'headshake': if (!me) osc(pose, 1.0, (k) => { pose.rotation.y = Math.sin(k * PI * 4) * 0.4 * env(k); }); break;
-      case 'shrug': if (!me) osc(pose, 1.0, (k) => { pose.position.y = env(k) * 0.08; pose.rotation.z = Math.sin(k * PI * 2) * 0.08; }); break;
-      case 'sigh': if (!me) osc(pose, 1.6, (k) => { pose.scale.y = 1 - env(k) * 0.08; pose.position.y = -env(k) * 0.04; }); break;
-      case 'cover': if (!me) osc(pose, 1.6, (k) => { pose.rotation.x = env(k) * 0.12; pose.rotation.z = Math.sin(k * PI * 3) * 0.05; }); break;
-      case 'leanback': if (!me) osc(pose, 2.0, (k) => { const q = Math.min(1, env(k) * 2); pose.position.z = -q * 0.25; pose.rotation.x = -q * 0.18; }); break;
-      case 'leanin': if (!me) osc(pose, 2.0, (k) => { const q = Math.min(1, env(k) * 2); pose.position.z = q * 0.25; pose.rotation.x = q * 0.15; }); break;
-      case 'stretch': if (!me) osc(pose, 1.6, (k) => { pose.scale.set(1 - env(k) * 0.06, 1 + env(k) * 0.18, 1); }); break;
-      case 'smug': case 'feels': if (!me) { s.moodOverride = id === 'smug' ? 'happy' : 'sad'; s.moodUntil = performance.now() + 2600; refreshMood(i); setTimeout(() => refreshMood(i), 2700); osc(pose, 0.8, (k) => { pose.rotation.z = Math.sin(k * PI * 2) * 0.1 * env(k); }); } break;
-      case 'laser': if (!me) { const gm = s.glow.material as THREE.MeshBasicMaterial; const c0 = gm.color.clone(); s.glow.visible = true; tweens.add({ key: gm, dur: 1.4, ease: ease.linear, update: (k) => { gm.color.set('#ff2a2a'); gm.opacity = Math.abs(Math.sin(k * PI * 4)); }, done: () => { gm.color.copy(c0); gm.opacity = 0.85; s.glow.visible = !!(prev?.hand && prev.hand.street !== 'done' && prev.hand.toAct === i); } }); } break;
-      case 'hodl': if (!me) osc(pose, 1.4, (k) => { pose.scale.set(1 - env(k) * 0.1, 1 - env(k) * 0.04, 1); }); wobble(1.4, 0.4); break;
+      case 'riffle': wobble(1.3, 0.5, 0.2); break;
+      case 'restack': wobble(1.2, 0.6, 0.2); tweens.add({ key: 'rs' + i, dur: 1.2, delay: 0.2, ease: ease.linear, update: (k) => { stack.scale = 1 - env(k) * 0.12; }, done: () => { stack.scale = 1; } }); break;
+      case 'splash': flyStack({ ...stack, y: 0.015 }, POT, Math.max(1, Math.round(stack.amount / 10)), 0.15, 0.9, { max: 4 }, true); break;
+      case 'tip': {
+        d.doge = extra.coin === 'doge';
+        // the coin leaves the hand on the flick
+        tweens.add({ dur: 0.01, delay: 0.5, update: () => {}, done: () => { const from = f ? f.handWorld(0, new THREE.Vector3()) : new THREE.Vector3(stack.x, 0.1, stack.z); if (me && !fp) from.set(MY.stack.x, 0.1, MY.stack.z); coinFly(from, extra.coin || 'btc'); } });
+        break;
+      }
+      case 'recheck': cardLift(0.7, 0.45); break;
+      case 'hover': cardLift(1.5, 0.25, true, 0.3); break;
+      case 'cardshuffle': if (cardsVisible) { const [a, b] = cards; const pa = a.root.position.clone(), pb = b.root.position.clone(); tweens.add({ key: a.tilt, dur: 0.8, delay: 0.2, ease: ease.linear, update: (k) => { const q = (1 - Math.cos(k * PI * 2)) / 2; a.root.position.lerpVectors(pa, pb, q); b.root.position.lerpVectors(pb, pa, q); a.root.position.y = pa.y + env(k * 2 % 1) * 0.02; } }); } break;
+      case 'protector': if (cardsVisible && !me) { const p = cards[0].root.position, q = cards[1].root.position; s.protector.position.set((p.x + q.x) / 2, 0.06, (p.z + q.z) / 2); s.protector.visible = false; const y0 = 0.06; tweens.add({ dur: 0.3, delay: 0.5, begin: () => { s.protector.visible = true; }, update: (k) => { s.protector.position.y = y0 + (1 - k) * 0.06; } }); } break;
+      case 'knock': wobble(0.5, 0.3, 0.2); break;
+      case 'slam': for (const t of [...seats.map((x) => x.stack), pot]) tweens.add({ key: t, dur: 0.6, delay: 0.4, ease: ease.linear, update: (k) => { t.wob = env(k) * 0.8; }, done: () => { t.wob = 0; } }); tweens.add({ dur: 0.01, delay: 0.4, update: () => {}, done: () => { shake = 0.6; } }); break;
+      case 'sip': {
+        const cup = me ? myCup : s.cup, home = cup.position.clone();
+        d.cup = (w, tilt) => { if (w) { cup.position.copy(w); cup.rotation.z = tilt; } else { cup.position.copy(home); cup.rotation.z = 0; } };
+        break;
+      }
+      case 'stare': if (extra.target != null && seats[extra.target]) { d.target = faceOf(extra.target, new THREE.Vector3()); } break;
+      case 'shades': { const on = extra.toggled ?? !f?.shades; d.toggle = () => f?.setShades(on); break; }
+      case 'hoodie': { const on = extra.toggled ?? !f?.hood; d.toggle = () => f?.setHood(on); break; }
+      case 'hodl': wobble(1.4, 0.4); break;
     }
+    f?.play(id, d);
     dirty = true;
   }
-  function refreshMood(i: number) { if (prev?.seats[i] && !isMe(i)) { const s = seats[i], sv = prev.seats[i]!; const now = performance.now(); setAvatar(i, sv, s.moodOverride && now < s.moodUntil ? s.moodOverride : 'normal'); } }
   let shake = 0;
 
   // ---------- input: drag to orbit, tap to peek / seat ----------
@@ -839,8 +889,14 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
     if (!moved && Math.hypot(dx, dy) < 8) return;
     if (!moved) { moved = true; try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ } }
     const was = Math.abs(yawOff) > 0.04 || Math.abs(pitchOff) > 0.04;
-    yawOff = Math.max(-0.9, Math.min(0.9, down.yaw - dx * 0.006));
-    pitchOff = Math.max(-0.3, Math.min(0.55, down.pitch + dy * 0.004));
+    if (fp) {
+      // look around from the chair
+      yawOff = Math.max(-1.5, Math.min(1.5, down.yaw + dx * 0.005));
+      pitchOff = Math.max(-0.55, Math.min(0.6, down.pitch + dy * 0.004));
+    } else {
+      yawOff = Math.max(-0.9, Math.min(0.9, down.yaw - dx * 0.006));
+      pitchOff = Math.max(-0.3, Math.min(0.55, down.pitch + dy * 0.004));
+    }
     const away = Math.abs(yawOff) > 0.04 || Math.abs(pitchOff) > 0.04;
     if (away !== was) opts.onOrbit(away);
     dirty = true;
@@ -856,7 +912,7 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
     const targets: THREE.Object3D[] = [...mine.filter((c) => c.root.visible).flatMap((c) => [c.face, c.back])];
     const hitMine = ray.intersectObjects(targets, false)[0];
     if (hitMine) { opts.onPeek(); return; }
-    const seatT = seats.flatMap((s) => [s.root.visible ? s.ava : null, s.empty.visible ? s.empty : null]).filter(Boolean) as THREE.Object3D[];
+    const seatT = seats.flatMap((s, i) => [s.root.visible && s.fig && !isMe(i) ? s.fig.hit : null, s.empty.visible ? s.empty : null]).filter(Boolean) as THREE.Object3D[];
     const hit = ray.intersectObjects(seatT, false)[0];
     if (hit) opts.onSeatTap(hit.object.userData.seat);
   };
@@ -868,13 +924,27 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
   canvas.addEventListener('webglcontextlost', onLost);
 
   // ---------- loop ----------
-  let raf = 0, lastRender = 0, disposed = false;
+  let raf = 0, lastRender = 0, lastFig = 0, disposed = false;
   const loop = (now: number) => {
     raf = requestAnimationFrame(loop);
     const anim = tweens.tick(now);
-    if (!dirty && !anim && !(timerOn && now - lastRender > 66) && shake <= 0) return;
+    // characters breathe and blink: 30 fps when nothing else moves, full rate while a clip plays
+    let figs = false, busy = false;
+    for (const s of seats) if (s.fig && s.root.visible) { figs = true; if (s.fig.busy) busy = true; }
+    const idleDue = figs && now - lastRender > 32;
+    if (!dirty && !anim && !busy && !idleDue && !(timerOn && now - lastRender > 66) && shake <= 0) return;
     lastRender = now;
+    const dt = Math.min(0.1, Math.max(0, (now - (lastFig || now)) / 1000));
+    lastFig = now;
     applyCam();
+    for (let i = 0; i < seatCount; i++) {
+      const s = seats[i], f = s.fig;
+      if (!f || !s.root.visible) continue;
+      const t = lookTargets[i];
+      f.lookAt(t === undefined || t < 0 || t === i ? (t === -2 ? tmpW.set(0, 0.05, 0.2) : BOARD_C) : faceOf(t, tmpW));
+      f.update(dt);
+      if (s.ring.visible || s.glow.visible) { f.headWorld(s.bill.position); }
+    }
     if (shake > 0) { camera.position.x += (Math.random() - 0.5) * 0.04 * shake; camera.position.y += (Math.random() - 0.5) * 0.03 * shake; shake = Math.max(0, shake - 0.04); }
     // turn timers
     const v = prev;
@@ -901,12 +971,14 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
     fonts = pageFonts();
     drawCardBack(backCanvas, pal, fonts); backTex.needsUpdate = true;
     for (const [card, f] of faceCache) { drawCardFace(f.c, card, pal, fonts); f.t.needsUpdate = true; }
-    for (const s of seats) { for (const l of [s.plate, s.tag, s.cap, s.amt]) { l.setFonts(fonts); l.redraw(); } s.avaKey = ''; }
+    for (const s of seats) { for (const l of [s.plate, s.tag, s.cap, s.amt]) { l.setFonts(fonts); l.redraw(); } }
     potLabel.setFonts(fonts); myLabel.setFonts(fonts); myCap.setFonts(fonts);
     if (prev) sync(prev, peekedNow);
     dirty = true;
   }).catch(() => {});
 
+  lamp.visible = walls.visible = fp; lampLight.intensity = fp ? 6 : 0; scene.fog = fp ? null : fogO;
+  if (import.meta.env.DEV) (window as unknown as { __s3d: unknown }).__s3d = { mine, seats, my: () => MY, geo: () => geo, anchor: () => anchor };
   resize();
   tweens.setNow(performance.now());
   introK = 0;
@@ -921,6 +993,17 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
       tweens.add({ key: 'recenter', dur: 0.6, ease: ease.inOutCubic, update: (k) => { yawOff = y0 * (1 - k); pitchOff = p0 * (1 - k); }, done: () => opts.onOrbit(false) });
     },
     resize() { if (!disposed) resize(); },
+    setFirstPerson(on: boolean) {
+      if (disposed || on === fp) return;
+      fp = on;
+      yawOff = 0; pitchOff = 0; opts.onOrbit(false);
+      lamp.visible = walls.visible = fp; lampLight.intensity = fp ? 6 : 0; scene.fog = fp ? null : fogO;
+      resize();
+      if (prev) sync(prev, peekedNow);
+      introK = 0;
+      tweens.add({ key: 'intro', dur: 0.9, ease: ease.inOutCubic, update: (k) => { introK = k; } });
+      dirty = true;
+    },
     dispose() {
       if (disposed) return;
       disposed = true;
@@ -940,7 +1023,8 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
       });
       geos.forEach((g) => g.dispose()); mats.forEach((m) => m.dispose()); texs.forEach((t) => t.dispose());
       for (const f of faceCache.values()) f.t.dispose();
-      for (const s of seats) { s.plate.dispose(); s.tag.dispose(); s.cap.dispose(); s.amt.dispose(); s.avaTex.dispose(); }
+      for (const s of seats) { s.plate.dispose(); s.tag.dispose(); s.cap.dispose(); s.amt.dispose(); s.fig?.dispose(); }
+      kit.dispose();
       potLabel.dispose(); myLabel.dispose(); myCap.dispose();
       chips.dispose();
       disposables.forEach((d) => d.dispose());

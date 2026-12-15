@@ -30,8 +30,10 @@ export function ovalPoints(a: number, b: number, n: number, off = 0) {
   return pts;
 }
 
-/** `count` parameters spaced at equal arc length, starting at the near side (t = PI/2) and going clockwise from above. */
-export function seatParams(a: number, b: number, count: number, phase = 0) {
+/** `count` parameters spaced at equal arc length, starting at the near side (t = PI/2) and going clockwise from above.
+ *  With `gap` (fraction of the perimeter) the first seat keeps the near side and the others spread over the rest,
+ *  leaving that much room on either side of it (first person: everyone else in front of you). */
+export function seatParams(a: number, b: number, count: number, phase = 0, gap = 0) {
   const steps = 720, cum = [0];
   const p = { x: 0, z: 0 }, q = { x: 0, z: 0 };
   for (let i = 1; i <= steps; i++) {
@@ -40,8 +42,9 @@ export function seatParams(a: number, b: number, count: number, phase = 0) {
     cum.push(cum[i - 1] + Math.hypot(q.x - p.x, q.z - p.z));
   }
   const total = cum[steps], out: number[] = [];
+  const g = Math.max(gap, 1 / count);
   for (let k = 0; k < count; k++) {
-    const target = (((k + phase) / count) % 1) * total;
+    const target = gap && count > 1 ? (k === 0 ? 0 : count === 2 ? total / 2 : (g + ((k - 1) * (1 - 2 * g)) / (count - 2)) * total) : (((k + phase) / count) % 1) * total;
     let i = 0;
     while (i < steps && cum[i + 1] < target) i++;
     const f = (target - cum[i]) / Math.max(1e-6, cum[i + 1] - cum[i]);

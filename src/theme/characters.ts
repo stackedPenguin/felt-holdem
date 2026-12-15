@@ -134,7 +134,8 @@ function wolfHead(ex: Expr) {
 const MEAT = '#a3402a', CAP = '#c9643c', CRUST = '#5e2412', FAT = '#f3e0bd', FAT_S = '#d6a064';
 const STEAK = 'M13 56 C11 38 27 26 47 26 C64 25 81 30 89 43 C96 53 94 65 89 73 C85 80 81 90 72 90 C66 89 62 82 58 78 C52 74 46 76 40 80 C32 86 19 83 14 72 C12 67 13 62 13 56 Z';
 const INNER = 'translate(51 55) scale(0.87) translate(-51 -55)';
-function steakHead(ex: Expr) {
+/** The seared steak itself (no face): also baked into the 3D model's texture. */
+function steakBody() {
   let s = `<g transform="translate(50 56) scale(0.88) translate(-50 -56)">`;
   s += `<defs><clipPath id="cv-meat"><path d="${STEAK}" transform="${INNER}"/></clipPath></defs>`;
   // thick-cut side wall, then the fat rim on top
@@ -165,6 +166,14 @@ function steakHead(ex: Expr) {
   for (const x of [-6, 16, 38, 60]) s += `<path d="M${x} 28 L${x + 48} 94"/>`;
   s += `</g></g>`;
   s += `<path d="M24 42 C30 36 38 33 46 32" fill="none" stroke="#ffd2a0" stroke-width="1.6" stroke-linecap="round" opacity="0.5"/></g>`;
+  return s;
+}
+/** Standalone SVG of Carnivore's steak (viewBox 0 0 100 100, transparent), for texture baking. */
+export function steakSkinSvg() { return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">${steakBody()}</svg>`; }
+/** The steak outline path in the same viewBox, before the 0.88 scale about (50, 56) that steakSkinSvg applies. */
+export const STEAK_PATH = STEAK;
+function steakHead(ex: Expr) {
+  let s = steakBody();
   // face: eyes on the eye of the steak, the fat kernel for a nose
   s += eye(37, 51, MEAT, ex, 'l', { bump: 9.5, ball: 7.6, look: 2, lidL: 186, lidR: -6 });
   s += eye(60, 51, MEAT, ex, 'r', { bump: 9.5, ball: 7.6, look: 2, lidL: 186, lidR: -6 });

@@ -10,6 +10,10 @@ export interface Scene3DOptions {
   theme: 'felt' | 'boysclub';
   /** Avatar art for a seat as a standalone SVG string (Pepe theme), or null to draw an initials disc (Felt). */
   avatarSvg(seat: number, mood: Mood): string | null;
+  /** Avatar string for a seat ("smug:crown:shades:..."), or null (Pepe theme: the 3D character). */
+  avatar(seat: number): string | null;
+  /** Start in first-person view. */
+  firstPerson?: boolean;
   /** Initials-disc colour for a seat (Felt theme). */
   avatarColor(seat: number): string;
   initials(name: string): string;
@@ -35,6 +39,8 @@ export interface Scene3D {
   update(v: View, peeked: boolean): void;
   /** Play a table action (cosmetic) at a seat. */
   emote(seat: number, id: EmoteAnim, text: string, extra?: { target?: number; coin?: 'btc' | 'doge'; toggled?: boolean }): void;
+  /** Switch between the overhead view and first person (camera at my character's eyes). */
+  setFirstPerson(on: boolean): void;
   /** Animate the camera back to the default seat view after the user orbited. */
   recenter(): void;
   /** The container changed size. */

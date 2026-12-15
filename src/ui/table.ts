@@ -59,6 +59,8 @@ export class TableScreen {
   private scene: Scene3D | null = null;
   private sceneEl: HTMLElement | null = null;
   private view3dBtn!: HTMLButtonElement;
+  /** First-person toggle, shown just above the 3D button while the 3D view is on. */
+  private view1pBtn!: HTMLButtonElement;
   private emoteBtn!: HTMLButtonElement;
   private recenterBtn!: HTMLButtonElement;
   private sideCtl!: HTMLElement;
@@ -140,7 +142,8 @@ export class TableScreen {
     this.recenterBtn = h('button', { class: 'ib hidden', id: 'recenter', 'aria-label': 'Recenter the 3D camera', title: 'Recenter', html: ICON_RECENTER, onclick: () => this.scene?.recenter() });
     this.emoteBtn = h('button', { class: 'ib', id: 'emote-btn', 'aria-label': 'Table actions', title: 'Table actions', html: ICON_HAND, onclick: (e: Event) => { e.stopPropagation(); this.toggleTray(); } });
     this.view3dBtn = h('button', { class: 'ib small', id: 'view3d', 'aria-label': 'Switch to 3D view', 'aria-pressed': 'false', title: '3D view', onclick: () => this.set3D(!this.scene) }, '3D');
-    this.sideCtl = h('div', { class: 'sidectl hidden' }, this.recenterBtn, this.emoteBtn, this.view3dBtn);
+    this.view1pBtn = h('button', { class: 'ib small hidden', id: 'view1p', 'aria-label': 'First-person view', 'aria-pressed': String(pref1p()), title: 'First person', onclick: () => this.setFirstPerson(!pref1p()) }, '1P');
+    this.sideCtl = h('div', { class: 'sidectl hidden' }, this.recenterBtn, this.emoteBtn, this.view1pBtn, this.view3dBtn);
     this.stage.append(this.sideCtl);
     this.dock = h('div', { class: 'dock' });
     this.root.append(top, this.netPill, this.stage, this.dock);
@@ -244,6 +247,7 @@ export class TableScreen {
     this.closeTray();
     if (!on) {
       this.recenterBtn.classList.add('hidden');
+      this.view1pBtn.classList.add('hidden');
       this.scene?.dispose(); this.scene = null;
       this.sceneEl?.remove(); this.sceneEl = null;
       this.root.classList.remove('mode3d');
@@ -262,6 +266,8 @@ export class TableScreen {
       const opts: Scene3DOptions = {
         theme: THEME.characters ? 'boysclub' : 'felt',
         avatarSvg: (i, mood) => { const sv = seatOf(i); return THEME.characters && sv ? avatarSvg(sv.char, mood) : null; },
+        avatar: (i) => { const sv = seatOf(i); return THEME.characters && sv?.char ? sv.char : null; },
+        firstPerson: pref1p(),
         avatarColor: (i) => { const sv = seatOf(i); return sv ? (THEME.characters ? charColor(sv.char) : avatarColor(sv.pid)) : '#6b4f3a'; },
         initials, fmt, short,
         onPeek: () => { const v = this.s.view, hd = v?.hand, me = v && v.mySeat >= 0 ? v.seats[v.mySeat] : null; if (!hd || !me?.cards || me.shown) return; this.peekId = this.peekId === hd.id ? -1 : hd.id; this.dockSig = ''; this.render(true); },
@@ -275,6 +281,7 @@ export class TableScreen {
       this.scene = scene; this.sceneEl = el;
       this.root.classList.add('mode3d');
       this.view3dBtn.textContent = '2D'; this.view3dBtn.setAttribute('aria-pressed', 'true'); this.view3dBtn.setAttribute('aria-label', 'Switch to 2D view');
+      this.view1pBtn.classList.remove('hidden'); this.view1pBtn.setAttribute('aria-pressed', String(pref1p()));
       setPref3d(true);
       if (this.s.view) scene.update(this.s.view, this.peekId === this.s.view.hand?.id);
     } catch (e) {
@@ -285,6 +292,15 @@ export class TableScreen {
     } finally {
       this.loading3d = false; this.view3dBtn.classList.remove('busy');
     }
+  }
+
+  /** First person (camera at my character's eyes) vs the overhead 3D view. Remembered across visits. */
+  private setFirstPerson(on: boolean) {
+    setPref1p(on);
+    this.view1pBtn.setAttribute('aria-pressed', String(on));
+    this.view1pBtn.setAttribute('aria-label', on ? 'Overhead 3D view' : 'First-person view');
+    this.recenterBtn.classList.add('hidden');
+    this.scene?.setFirstPerson(on);
   }
 
   private renderTitle(v: View) {
@@ -1065,3 +1081,6 @@ function selfVerb(verb: string) {
 const PREF_3D = 'felt.view3d';
 function pref3d() { try { return localStorage.getItem(PREF_3D) === '1'; } catch { return false; } }
 function setPref3d(on: boolean) { try { if (on) localStorage.setItem(PREF_3D, '1'); else localStorage.removeItem(PREF_3D); } catch { /* ignore */ } }
+const PREF_1P = 'felt.view1p';
+function pref1p() { try { return localStorage.getItem(PREF_1P) === '1'; } catch { return false; } }
+function setPref1p(on: boolean) { try { if (on) localStorage.setItem(PREF_1P, '1'); else localStorage.removeItem(PREF_1P); } catch { /* ignore */ } }
