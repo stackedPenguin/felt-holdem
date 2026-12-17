@@ -30,6 +30,8 @@ export interface Scene3DOptions {
   emptyAction(seat: number): string | null;
   /** The user dragged the camera away from (true) or back to (false) the default view. */
   onOrbit(away: boolean): void;
+  /** The view-yourself camera turned on or off (also when the scene leaves it by itself, e.g. on a tap). */
+  onMeView?(on: boolean): void;
   /** The WebGL context was lost: the caller should fall back to 2D. */
   onLost(): void;
 }
@@ -41,6 +43,8 @@ export interface Scene3D {
   emote(seat: number, id: EmoteAnim, text: string, extra?: { target?: number; coin?: 'btc' | 'doge'; toggled?: boolean }): void;
   /** Switch between the overhead view and first person (camera at my character's eyes). */
   setFirstPerson(on: boolean): void;
+  /** Swing the camera round to face my own character (true), or back to the previous view (false). */
+  setMeView(on: boolean): void;
   /** Animate the camera back to the default seat view after the user orbited. */
   recenter(): void;
   /** The container changed size. */

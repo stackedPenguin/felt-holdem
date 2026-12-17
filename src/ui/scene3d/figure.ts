@@ -68,6 +68,7 @@ export class Figure {
   private neck = new THREE.Group();
   private head = new THREE.Group();
   private torso: THREE.Mesh;
+  private neckMesh: THREE.Mesh;
   private headMesh: THREE.Mesh;
   private headGeo: THREE.BufferGeometry;
   private headGeoBare: THREE.BufferGeometry | null = null;
@@ -119,6 +120,7 @@ export class Figure {
     this.root.add(this.body);
     this.body.position.y = HIP_Y;
     this.torso = this.mesh(kit.torso(look, detail), this.body, true);
+    this.neckMesh = this.mesh(kit.neck(look, detail), this.body, true);
     this.body.add(this.neck); this.neck.position.y = NECK_Y;
     this.neck.add(this.head); this.head.position.y = this.h.lift;
     this.headY = HIP_Y + NECK_Y + this.h.lift;
@@ -136,6 +138,7 @@ export class Figure {
       this.arms.push({ up, fore, hand });
     }
     if (look.kind === 'char' && look.extra === 'parrot') { this.parrot = this.mesh(kit.parrot(detail), this.body, true); this.parrot.position.set(SHOULDER.x + 0.01, SHOULDER.y + 0.06, -0.02); }
+    this.mesh(kit.legs(look, detail), this.root, true);
     const chair = new THREE.Mesh(kit.chair(), T); this.root.add(chair);
     if (look.kind === 'person') this.makeBadge(look.initials, look.color);
     this.hit = new THREE.Mesh(kit.hitbox(), kit.hidden);
@@ -241,13 +244,11 @@ export class Figure {
   private setHeadGeo(g: THREE.BufferGeometry) { this.headMesh.geometry = g; (this.headMesh.children[0] as THREE.Mesh).geometry = g; }
   get shades() { return this.shadesOn; }
   get hood() { return this.hoodOn; }
-  /** First-person owner: hide the head (the camera sits there). */
+  /** First-person owner: hide only the head (the camera sits inside it); the body, arms, outfit and watch stay,
+   *  so looking down from the eyes shows your own chest, lap and hands. */
   setFirstPerson(on: boolean) {
-    this.fp = on; this.head.visible = !on;
-    // only forearms and hands are seen from the eyes; upper arms would fill the screen
-    for (const a of this.arms) a.up.visible = !on;
-    this.torso.visible = !on;
-    if (this.parrot) this.parrot.visible = !on;
+    if (on === this.fp) return;
+    this.fp = on; this.head.visible = this.neckMesh.visible = !on;
   }
   setOutline(on: boolean) { for (const o of this.outlines) o.visible = on; }
   handWorld(i: 0 | 1, out = v3()) { return this.arms[i].hand.getWorldPosition(out); }

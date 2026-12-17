@@ -61,6 +61,7 @@ export class TableScreen {
   private view3dBtn!: HTMLButtonElement;
   /** First-person toggle, shown just above the 3D button while the 3D view is on. */
   private view1pBtn!: HTMLButtonElement;
+  private viewMeBtn!: HTMLButtonElement;
   private emoteBtn!: HTMLButtonElement;
   private recenterBtn!: HTMLButtonElement;
   private sideCtl!: HTMLElement;
@@ -143,7 +144,8 @@ export class TableScreen {
     this.emoteBtn = h('button', { class: 'ib', id: 'emote-btn', 'aria-label': 'Table actions', title: 'Table actions', html: ICON_HAND, onclick: (e: Event) => { e.stopPropagation(); this.toggleTray(); } });
     this.view3dBtn = h('button', { class: 'ib small', id: 'view3d', 'aria-label': 'Switch to 3D view', 'aria-pressed': 'false', title: '3D view', onclick: () => this.set3D(!this.scene) }, '3D');
     this.view1pBtn = h('button', { class: 'ib small hidden', id: 'view1p', 'aria-label': 'First-person view', 'aria-pressed': String(pref1p()), title: 'First person', onclick: () => this.setFirstPerson(!pref1p()) }, '1P');
-    this.sideCtl = h('div', { class: 'sidectl hidden' }, this.recenterBtn, this.emoteBtn, this.view1pBtn, this.view3dBtn);
+    this.viewMeBtn = h('button', { class: 'ib small hidden', id: 'viewme', 'aria-label': 'Look at your character', 'aria-pressed': 'false', title: 'View yourself', onclick: () => this.scene?.setMeView(this.viewMeBtn.getAttribute('aria-pressed') !== 'true') }, 'Me');
+    this.sideCtl = h('div', { class: 'sidectl hidden' }, this.recenterBtn, this.emoteBtn, this.viewMeBtn, this.view1pBtn, this.view3dBtn);
     this.stage.append(this.sideCtl);
     this.dock = h('div', { class: 'dock' });
     this.root.append(top, this.netPill, this.stage, this.dock);
@@ -237,6 +239,7 @@ export class TableScreen {
     this.emoteBtn.classList.toggle('hidden', v.mySeat < 0);
     if (v.mySeat < 0) this.closeTray();
     if (!this.scene && !this.loading3d && pref3d() && !this.tried3d) { this.tried3d = true; this.set3D(true); }
+    if (this.scene) this.viewMeBtn.classList.toggle('hidden', v.mySeat < 0);
     this.scene?.update(v, this.peekId === v.hand?.id);
   }
 
@@ -248,6 +251,7 @@ export class TableScreen {
     if (!on) {
       this.recenterBtn.classList.add('hidden');
       this.view1pBtn.classList.add('hidden');
+      this.viewMeBtn.classList.add('hidden'); this.onMeView(false);
       this.scene?.dispose(); this.scene = null;
       this.sceneEl?.remove(); this.sceneEl = null;
       this.root.classList.remove('mode3d');
@@ -275,6 +279,7 @@ export class TableScreen {
         onSeatTap: (i) => { const v = this.s.view; if (!v) return; const sv = v.seats[i]; if (!sv) { if (this.emptyAction(v, i)) this.tapEmpty(i); } else if (v.isHost && i !== v.mySeat) openHostPanel(this.s, i); },
         emptyAction: (i) => { const v = this.s.view; return v ? this.emptyAction(v, i) : null; },
         onOrbit: (away) => this.recenterBtn.classList.toggle('hidden', !away),
+        onMeView: (on) => this.onMeView(on),
         onLost: () => { toast('3D view stopped (graphics reset). Back to 2D.'); this.set3D(false, true); },
       };
       const scene = mount(el, opts);
@@ -282,6 +287,7 @@ export class TableScreen {
       this.root.classList.add('mode3d');
       this.view3dBtn.textContent = '2D'; this.view3dBtn.setAttribute('aria-pressed', 'true'); this.view3dBtn.setAttribute('aria-label', 'Switch to 2D view');
       this.view1pBtn.classList.remove('hidden'); this.view1pBtn.setAttribute('aria-pressed', String(pref1p()));
+      this.viewMeBtn.classList.toggle('hidden', !this.s.view || this.s.view.mySeat < 0); this.onMeView(false);
       setPref3d(true);
       if (this.s.view) scene.update(this.s.view, this.peekId === this.s.view.hand?.id);
     } catch (e) {
@@ -292,6 +298,13 @@ export class TableScreen {
     } finally {
       this.loading3d = false; this.view3dBtn.classList.remove('busy');
     }
+  }
+
+  /** The 3D scene entered / left the view-yourself camera (from the Me button, a tap on the scene, or a view switch). */
+  private onMeView(on: boolean) {
+    this.viewMeBtn.setAttribute('aria-pressed', String(on));
+    this.viewMeBtn.setAttribute('aria-label', on ? 'Back to the table view' : 'Look at your character');
+    this.recenterBtn.classList.add('hidden');
   }
 
   /** First person (camera at my character's eyes) vs the overhead 3D view. Remembered across visits. */

@@ -565,7 +565,6 @@ function torso(b: GeoBuilder, look: Look, h: HeadDef, d: Detail) {
   const puff = look.kind === 'char' && look.outfit === 'puffer' ? 1.1 : 1;
   b.add(sph(d, 1, 26, 18), o.shirt, mat(CHEST_C.x, CHEST_C.y, CHEST_C.z, 0, 0, 0, CHEST_R.x * puff, CHEST_R.y * puff, CHEST_R.z * puff));
   b.add(cyl(d, 0.2 * puff, 0.19, 0.34, 20), o.shirt, mat(0, 0.08, 0, 0, 0, 0, 1, 1, 0.75));
-  b.add(cyl(d, 0.07, 0.08, 0.14, 14), h.hand, mat(0, NECK_Y - 0.03, 0));
   for (const s of [-1, 1]) b.add(sph(d, 0.08 * puff, 14, 10), o.shirt, mat(s * SHOULDER.x, SHOULDER.y, 0));
   const outfit = look.kind === 'char' ? look.outfit : '';
   const front = (x: number, y: number, k = 1) => chestZ(x, y, k);
@@ -646,6 +645,28 @@ function forearm(b: GeoBuilder, o: OutfitDef, watchId: string, puff: number, d: 
     b.add(new THREE.CircleGeometry(0.04, oct ? 8 : 28), '#ffffff', mat(0, y, 0.0615, 0, 0, oct ? PI / 8 : 0), R_WATCH(wi));
   }
 }
+// ---------------------------------------------------------------- legs (figure root space: seated on the chair, knees under the table)
+function pantsOf(look: Look) {
+  const outfit = look.kind === 'char' ? look.outfit : '';
+  switch (outfit) {
+    case 'suit': return { pants: '#24283a', shoe: '#14110f' };
+    case 'tracksuit': return { pants: '#1f4fa8', shoe: '#f2f2f2' };
+    case 'puffer': return { pants: '#26262c', shoe: '#e9e4da' };
+    case 'piratecoat': return { pants: '#2b2b33', shoe: '#3a2410' };
+    case 'hoodie': return { pants: '#3b4250', shoe: '#e9e4da' };
+    default: return { pants: '#2f3d55', shoe: '#1d1712' };
+  }
+}
+function legsGeo(b: GeoBuilder, look: Look, d: Detail) {
+  const { pants, shoe } = pantsOf(look);
+  b.add(sph(d, 1, 18, 12), pants, mat(0, -0.1, 0.0, 0, 0, 0, 0.17, 0.075, 0.13));
+  for (const s of [-1, 1]) {
+    b.add(cap(d, 0.068, 0.3, 12), pants, mat(s * 0.088, -0.11, 0.15, PI / 2 - 0.06, 0, 0));
+    b.add(cap(d, 0.056, 0.36, 12), pants, mat(s * 0.092, -0.34, 0.33, -0.08, 0, 0));
+    b.add(sph(d, 1, 12, 8), shoe, mat(s * 0.094, -0.58, 0.38, 0, 0, 0, 0.062, 0.042, 0.11));
+  }
+}
+
 function handGeo(b: GeoBuilder, skin: string, side: number, d: Detail) {
   // side -1 = right hand, +1 = left hand. Fingers along +y, back of the hand +z.
   b.add(sph(d, 1, 16, 12), skin, mat(0, 0.045, 0, 0, 0, 0, 0.048, 0.055, 0.03));
@@ -738,6 +759,9 @@ export class Kit {
   }
   upper(look: Look, d: Detail) { const o = outfitOf(look); const puff = look.kind === 'char' && look.outfit === 'puffer' ? 1.15 : 1; return this.built(`up:${o.sleeve}:${o.stripes}:${puff}:${d}`, (b) => upperArm(b, o, puff, d)); }
   fore(look: Look, watchId: string, d: Detail) { const o = outfitOf(look); const puff = look.kind === 'char' && look.outfit === 'puffer' ? 1.15 : 1; return this.built(`fore:${o.sleeve}:${o.cuff}:${o.stripes}:${watchId}:${puff}:${d}`, (b) => forearm(b, o, watchId, puff, d)); }
+  /** The neck is its own mesh so first person can hide it along with the head. */
+  neck(look: Look, d: Detail) { const h = headDef(look); return this.built(`neck:${h.hand}:${d}`, (b) => b.add(cyl(d, 0.07, 0.08, 0.14, 14), h.hand, mat(0, NECK_Y - 0.03, 0))); }
+  legs(look: Look, d: Detail) { const k = pantsOf(look); return this.built(`legs:${k.pants}:${k.shoe}:${d}`, (b) => legsGeo(b, look, d)); }
   hand(look: Look, side: number, d: Detail) { const h = headDef(look); return this.built(`hand:${h.hand}:${side}:${d}`, (b) => handGeo(b, h.hand, side, d)); }
   parrot(d: Detail) {
     return this.built(`parrot:${d}`, (b) => {

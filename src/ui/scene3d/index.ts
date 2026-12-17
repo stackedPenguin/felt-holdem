@@ -289,6 +289,42 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
   const lampLight = new THREE.PointLight(0xffe2b0, 0, 9, 1.6);
   lampLight.position.set(0, 2.6, 0);
   scene.add(lampLight);
+  // first person: a mirror on the far wall, so you can see your own face, hat and glasses from your eyes. It is a
+  // small render target filmed from in front of my face (a flat mirror that far away would show a speck), flipped.
+  const mirrorRT = keep(new THREE.WebGLRenderTarget(coarse ? 256 : 360, coarse ? 256 : 360, { colorSpace: THREE.SRGBColorSpace }));
+  const mirrorCam = new THREE.PerspectiveCamera(36, 1, 0.05, 30);
+  const mirror = new THREE.Group();
+  {
+    const glassMat = keep(new THREE.MeshBasicMaterial({ map: mirrorRT.texture, fog: false }));
+    mirrorRT.texture.wrapS = THREE.RepeatWrapping; mirrorRT.texture.repeat.x = -1;
+    const glass = new THREE.Mesh(keep(new THREE.PlaneGeometry(1, 1)), glassMat);
+    const frameMat = keep(new THREE.MeshStandardMaterial({ color: pal.theme === 'boysclub' ? '#f7931a' : '#c9a15b', roughness: 0.35, metalness: 0.7 }));
+    const bar = (w: number, h: number, x: number, y: number) => { const m = new THREE.Mesh(keep(new THREE.BoxGeometry(w, h, 0.05)), frameMat); m.position.set(x, y, -0.01); mirror.add(m); };
+    bar(1.12, 0.06, 0, 0.53); bar(1.12, 0.06, 0, -0.53); bar(0.06, 1.12, 0.53, 0); bar(0.06, 1.12, -0.53, 0);
+    mirror.add(glass);
+    mirror.visible = false;
+    scene.add(mirror);
+  }
+  let mirrorAt = 0;
+  const mirV = new THREE.Vector3(), mirH = new THREE.Vector3();
+  /** Film my own face for the mirror (first person only; a few times a second is plenty). */
+  function renderMirror(now: number) {
+    const f = !spectator ? seats[anchor]?.fig : null;
+    if (!mirror.visible || !f || now - mirrorAt < (coarse ? 90 : 60)) return;
+    mirrorAt = now;
+    f.headWorld(mirH); mirH.y += 0.06;
+    mirV.subVectors(mirror.position, mirH).setY(0).normalize();
+    mirrorCam.position.copy(mirH).addScaledVector(mirV, 1.75); mirrorCam.position.y += 0.15;
+    mirrorCam.lookAt(mirH.x, mirH.y - 0.02, mirH.z);
+    f.setFirstPerson(false); mirror.visible = false;
+    const lbl: THREE.Object3D[] = [];
+    scene.traverse((o) => { if ((o as THREE.Sprite).isSprite && o.visible) { lbl.push(o); o.visible = false; } });
+    renderer.setRenderTarget(mirrorRT);
+    renderer.render(scene, mirrorCam);
+    renderer.setRenderTarget(null);
+    for (const o of lbl) o.visible = true;
+    mirror.visible = true; f.setFirstPerson(true);
+  }
 
   let geo: SeatGeo[] = [];
   let seatCount = 0, anchor = 0, spectator = false;
@@ -406,6 +442,12 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
     for (const l of [myLabel, myCap]) l.setScale(fp ? 0.45 : 1);
     for (const st of seats) { st.tag.setScale(fp ? 0.8 : 1); st.cap.setScale(fp ? 0.8 : 1); }
     POT = { x: 0, y: 0.015, z: portrait ? 0.55 : 0.42 };
+    {
+      // far wall behind the table, a little above the opposite players' heads as seen from my chair
+      const zM = -B - 1.7, dist = me.z + 0.8 - zM, e = portrait ? 0.165 : 0.075, sc = portrait ? 1.0 : 0.75;
+      mirror.position.set(portrait ? 0 : A * 0.62, 0.95 + Math.tan(e) * dist, zM);
+      mirror.scale.setScalar(sc);
+    }
     myGlow.position.set(0, 0.012, me.z - 0.55);
     myCup.position.set(MY.cup.x, MY.cup.y, MY.cup.z);
   }
@@ -420,9 +462,11 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
       const s = seats[i], g = G(i);
       if (!g) continue;
       s.root.position.set(g.stand.x, 0, g.stand.z);
+      // overhead, my own character sits a little further back so its hat stays clear of my hole cards
+      if (isMe(i) && !fp) s.root.position.set(g.stand.x + g.nx * 0.32, 0, g.stand.z + g.nz * 0.32);
       // facing the table; in the overhead view they turn partly towards the camera so faces stay visible
       let yaw = g.yaw + PI;
-      if (!fp) { const toCam = Math.atan2(-g.stand.x, B + 6 - g.stand.z); let d = toCam - yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); yaw += Math.max(-1.0, Math.min(1.0, d * 0.55)); }
+      if (!fp && !isMe(i)) { const toCam = Math.atan2(-g.stand.x, B + 6 - g.stand.z); let d = toCam - yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); yaw += Math.max(-1.0, Math.min(1.0, d * 0.55)); }
       s.root.rotation.y = yaw;
       s.cup.position.set(g.cup.x, g.cup.y, g.cup.z);
       s.empty.position.set(g.stand.x - g.nx * 0.35, 0.02, g.stand.z - g.nz * 0.35);
@@ -454,18 +498,32 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
   // ---------- camera ----------
   let yawOff = 0, pitchOff = 0, dist = 7, fitDist = 7, basePitch = 0.68, target = new THREE.Vector3(0, 0, -0.35);
   let introK = 1;
-  const FP_PITCH = -0.26;
+  /** First-person resting pitch: a touch lower on wide screens so your hands are in the frame. */
+  let FP_PITCH = -0.26;
+  /** Projection of the current table view (overhead or first person); the view-yourself camera blends away from it. */
+  const proj = { fov: 50, near: 0.1, offY: 0 };
+  let projK = -1;
+  function applyProj() {
+    const w = container.clientWidth || 1, h = container.clientHeight || 1, k = meK;
+    const meFov = camera.aspect < 0.8 ? 50 : 38, meOff = camera.aspect < 0.8 ? h * 0.05 : 0;
+    camera.fov = proj.fov + (meFov - proj.fov) * k;
+    camera.near = proj.near + (0.08 - proj.near) * k;
+    camera.setViewOffset(w, h, 0, proj.offY + (meOff - proj.offY) * k, w, h);
+    camera.updateProjectionMatrix();
+    projK = k;
+  }
   function fit() {
     const w = container.clientWidth || 1, h = container.clientHeight || 1;
     camera.aspect = w / h;
     if (fp) {
       // first person: a ~90 degree horizontal field of view (narrower on tall phones, where it is capped vertically)
-      camera.clearViewOffset();
-      camera.fov = Math.max(50, Math.min(84, (2 * Math.atan(Math.tan(0.72) / camera.aspect) * 180) / PI));
-      camera.near = 0.04;
+      const wide = camera.aspect > 1.2;
+      FP_PITCH = wide ? -0.3 : -0.26;
+      proj.fov = Math.max(50, Math.min(84, (2 * Math.atan(Math.tan(wide ? 0.86 : 0.72) / camera.aspect) * 180) / PI));
+      proj.near = 0.04;
       // the action dock covers the bottom of tall screens: lift the picture a little
-      camera.setViewOffset(w, h, 0, h * (camera.aspect < 0.8 ? 0.07 : 0.06), w, h);
-      camera.updateProjectionMatrix();
+      proj.offY = h * (camera.aspect < 0.8 ? 0.07 : 0.06);
+      applyProj();
       return;
     }
     camera.near = 0.1;
@@ -506,33 +564,89 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
     // centre the content vertically (in the band between the top messages and the dock)
     const e = extents(dist, basePitch);
     const mid = (e.y0 + e.y1) / 2, want = (YT + YB) / 2;
-    camera.setViewOffset(w, h, 0, ((mid - want) / 2) * -h, w, h);
-    camera.updateProjectionMatrix();
+    proj.fov = camera.fov; proj.near = 0.1; proj.offY = ((mid - want) / 2) * -h;
+    applyProj();
   }
   function placeCam(d: number, pitch: number, yaw: number) {
     camera.position.set(target.x + d * Math.sin(yaw) * Math.cos(pitch), target.y + d * Math.sin(pitch), target.z + d * Math.cos(yaw) * Math.cos(pitch));
     camera.lookAt(target);
   }
-  const eyeV = new THREE.Vector3();
+  const eyeV = new THREE.Vector3(), eyeD = new THREE.Vector3();
   function applyCam() {
+    // the table view's own camera: when the view-yourself camera is on, its orbit offsets belong to that one
+    const oy = meView ? 0 : yawOff, op = meView ? 0 : pitchOff;
     if (fp) {
       const f = !spectator ? seats[anchor]?.fig : null;
-      if (f) { f.eyeWorld(eyeV); eyeV.y += 0.12; eyeV.z += 0.26; }
+      // a little behind and above the eyes when looking across the table (hands and cards in frame); right at the
+      // eyes when looking down at yourself, so you see your own chest, arms and lap rather than your shoulders
+      const down = Math.max(0, Math.min(1, (-(FP_PITCH + op) - 0.35) / 0.6));
+      if (f) {
+        f.eyeWorld(eyeV); eyeV.y += 0.12; eyeV.z += 0.26;
+        // looking down: from just in front of the chest, so you see down your own front (outfit, buttons, lap)
+        if (down > 0) eyeV.lerp(f.root.localToWorld(eyeD.set(0, f.headY - 0.02, 0.24)), down);
+      }
       else { const me = ovalOff(PI / 2, A, B, 0.7); eyeV.set(me.x, 0.82, me.z); }
       const k = introK;
       camera.position.set(eyeV.x, eyeV.y + (1 - k) * 1.2, eyeV.z + (1 - k) * 1.0);
-      camera.rotation.set(FP_PITCH + pitchOff - (1 - k) * 0.5, yawOff, 0, 'YXZ');
-      camera.updateMatrixWorld();
-      for (const s of seats) s.bill.quaternion.copy(camera.quaternion);
-      return;
+      camera.rotation.set(FP_PITCH + op - (1 - k) * 0.5, oy, 0, 'YXZ');
+    } else {
+      const k = introK;
+      const pitch = basePitch + op + (1 - k) * (1.42 - basePitch);
+      const d = dist * (1 + (1 - k) * 0.55);
+      placeCam(d, Math.min(1.5, pitch), oy + (1 - k) * 0.5);
     }
-    const k = introK;
-    const pitch = basePitch + pitchOff + (1 - k) * (1.42 - basePitch);
-    const d = dist * (1 + (1 - k) * 0.55);
-    placeCam(d, Math.min(1.5, pitch), yawOff + (1 - k) * 0.5);
+    if (meK > 0) blendMe();
+    if (projK !== meK) applyProj();
     // figures face the camera (screen-aligned, but kept upright)
     camera.updateMatrixWorld();
     for (const s of seats) s.bill.quaternion.copy(camera.quaternion);
+  }
+
+  // ---------- view yourself: the camera swings round to face my own character ----------
+  let meView = false, meK = 0;
+  const meL = new THREE.Vector3(), meP = new THREE.Vector3(), meN = new THREE.Vector3(), meT = new THREE.Vector3(), meD = new THREE.Vector3();
+  /** Where the view-yourself camera sits (meP) and what it looks at (meL), for my seat. */
+  function meCam() {
+    const s = seats[anchor], f = s?.fig;
+    if (!f || spectator) return false;
+    const P = s.root.position, yaw = s.root.rotation.y + yawOff * (meView ? 1 : 0);
+    const portraitCam = camera.aspect < 0.8;
+    const headY = (f.headY + f.h.lift * 0.5) * FIG_SCALE;
+    meL.set(P.x, headY - (portraitCam ? 0.2 : 0.12), P.z);
+    const d = portraitCam ? 2.75 : 2.4, elev = 0.2 + (meView ? pitchOff : 0);
+    meP.set(P.x + Math.sin(yaw) * Math.cos(elev) * d, meL.y + Math.sin(elev) * d, P.z + Math.cos(yaw) * Math.cos(elev) * d);
+    return true;
+  }
+  function blendMe() {
+    if (!meCam()) return;
+    const k = meK;
+    if (k >= 1) { camera.position.copy(meP); camera.lookAt(meL); return; }
+    // from the table camera, swing on an arc around my character (never through it) while turning to look at it
+    meN.copy(camera.position);
+    meD.set(0, 0, -1).applyQuaternion(camera.quaternion);
+    meT.copy(meN).addScaledVector(meD, meN.distanceTo(meL));
+    const nx = meN.x - meL.x, nz = meN.z - meL.z, mx = meP.x - meL.x, mz = meP.z - meL.z;
+    const an = Math.atan2(nx, nz), am = Math.atan2(mx, mz);
+    let da = am - an; da = Math.atan2(Math.sin(da), Math.cos(da));
+    if (Math.abs(da) > PI - 0.05) da = PI - 0.05;
+    const rn = Math.hypot(nx, nz), rm = Math.hypot(mx, mz);
+    const a = an + da * k, r = rn + (rm - rn) * k + Math.sin(k * PI) * Math.abs(da) * 0.35;
+    camera.position.set(meL.x + Math.sin(a) * r, meN.y + (meP.y - meN.y) * k + Math.sin(k * PI) * 0.25, meL.z + Math.cos(a) * r);
+    meT.lerp(meL, ease.inOutCubic(Math.min(1, k * 1.3)));
+    camera.lookAt(meT);
+  }
+  function setMe(on: boolean, instant = false) {
+    if (on && (spectator || !seats[anchor]?.fig)) on = false;
+    if (on === meView && !instant) return;
+    const changed = on !== meView;
+    meView = on;
+    const k0 = meK, y0 = yawOff, p0 = pitchOff;
+    if (instant) { tweens.finish('me'); meK = on ? 1 : 0; yawOff = pitchOff = 0; }
+    else tweens.add({ key: 'me', dur: 1.1, ease: ease.inOutCubic, update: (k) => { meK = k0 + ((on ? 1 : 0) - k0) * k; yawOff = y0 * (1 - k); pitchOff = p0 * (1 - k); } });
+    opts.onOrbit(false);
+    if (prev) sync(prev, peekedNow);
+    if (changed) opts.onMeView?.(on);
+    dirty = true;
   }
 
   // ---------- size ----------
@@ -575,6 +689,7 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
       computeGeo(n);
       positionSeats();
       fit();
+      if (spectator && meView) setMe(false, true);
     }
     const hand = v.hand;
     const live = !!hand && hand.street !== 'done';
@@ -646,8 +761,8 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
       if (sv && sv.pid !== s.pid && s.fig) { s.fig.dispose(); s.fig = null; s.figKey = ''; }
       s.pid = sv?.pid || '';
       const acting = live && hand!.toAct === i && !!sv;
-      // my own character only shows in first person (the overhead camera sits behind my seat)
-      s.root.visible = !!sv && (!me || fp);
+      // my own character is drawn in every view (from behind overhead, from the front in the view-yourself camera)
+      s.root.visible = !!sv;
       s.cup.visible = !!sv && !me;
       const emptyAct = !sv ? opts.emptyAction(i) : null;
       s.empty.visible = !sv && !me && !!emptyAct;
@@ -660,7 +775,7 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
       }
       setFigure(i, sv);
       const f = s.fig!;
-      f.setFirstPerson(me && fp);
+      f.setFirstPerson(me && fp && meK < 0.15);
       f.setMood(winners.has(i) ? 'happy' : sv.busted ? 'sad' : null);
       f.setState({ folded: sv.folded && live, out: sv.sittingOut || sv.busted, acting });
       lookTargets[i] = actor === i ? -2 : actor;
@@ -706,7 +821,7 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
           else { cards[0].up = cards[1].up = up; cards[0].flip.rotation.y = cards[1].flip.rotation.y = up ? 0 : PI; }
           const showHint = !!myCards && !up && !sv.folded && live && !spectator;
           myLabel.set({ style: 'hint', line1: 'Tap to peek' });
-          label3(myLabel, fp ? { x: 0, y: 0.13, z: MY.cards[0].z - 0.02 } : { x: 0, y: 0.22, z: MY.cards[0].z + 0.42 }, showHint);
+          label3(myLabel, fp ? { x: 0, y: 0.13, z: MY.cards[0].z - 0.02 } : { x: 0, y: 0.22, z: MY.cards[0].z + 0.42 }, showHint && !meView);
         } else if (sv.cards && s.showUp !== hand.id && s.mucked !== hand.id) {
           s.showUp = hand.id;
           setFace(cards[0], sv.cards[0]); setFace(cards[1], sv.cards[1] ?? null);
@@ -810,7 +925,8 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
     l.set({ style: 'cap', line1: text });
     const sp = seats[i].root.position;
     // pulled in towards the middle so captions of side seats stay on screen
-    const p = me ? MY.cap : { x: sp.x * 0.5, y: 1.4, z: sp.z * 0.8 };
+    const f = seats[i].fig;
+    const p = me && meView && f ? { x: sp.x - Math.sin(seats[i].root.rotation.y) * 0.1, y: (f.headY + f.h.lift) * FIG_SCALE + 0.62, z: sp.z - Math.cos(seats[i].root.rotation.y) * -0.1 } : me ? MY.cap : { x: sp.x * 0.5, y: 1.4, z: sp.z * 0.8 };
     label3(l, p, true);
     const mat = l.sprite.material as THREE.SpriteMaterial;
     tweens.add({ key: l, dur: 2.6, ease: ease.linear, update: (k) => { mat.opacity = k < 0.08 ? k / 0.08 : k > 0.82 ? (1 - k) / 0.18 : 1; l.sprite.position.y = p.y + k * 0.12; }, done: () => { l.sprite.visible = false; mat.opacity = 1; } });
@@ -819,9 +935,8 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
   const lookTargets: number[] = [];
   const BOARD_C = new THREE.Vector3(0, 0.05, -0.1);
   const tmpW = new THREE.Vector3();
-  /** Where seat i's face is (world): for me, the camera in the overhead view. */
+  /** Where seat i's face is (world). */
   function faceOf(i: number, out: THREE.Vector3) {
-    if (isMe(i) && !fp) return out.copy(camera.position);
     const f = seats[i]?.fig;
     return f ? f.headWorld(out) : out.copy(BOARD_C);
   }
@@ -855,7 +970,7 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
       case 'tip': {
         d.doge = extra.coin === 'doge';
         // the coin leaves the hand on the flick
-        tweens.add({ dur: 0.01, delay: 0.5, update: () => {}, done: () => { const from = f ? f.handWorld(0, new THREE.Vector3()) : new THREE.Vector3(stack.x, 0.1, stack.z); if (me && !fp) from.set(MY.stack.x, 0.1, MY.stack.z); coinFly(from, extra.coin || 'btc'); } });
+        tweens.add({ dur: 0.01, delay: 0.5, update: () => {}, done: () => { const from = f ? f.handWorld(0, new THREE.Vector3()) : new THREE.Vector3(stack.x, 0.1, stack.z); coinFly(from, extra.coin || 'btc'); } });
         break;
       }
       case 'recheck': cardLift(0.7, 0.45); break;
@@ -889,10 +1004,15 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
     if (!moved && Math.hypot(dx, dy) < 8) return;
     if (!moved) { moved = true; try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ } }
     const was = Math.abs(yawOff) > 0.04 || Math.abs(pitchOff) > 0.04;
-    if (fp) {
+    if (meView) {
+      // orbit round my character
+      yawOff = Math.max(-1.3, Math.min(1.3, down.yaw - dx * 0.007));
+      pitchOff = Math.max(-0.25, Math.min(0.7, down.pitch + dy * 0.004));
+    } else if (fp) {
       // look around from the chair
       yawOff = Math.max(-1.5, Math.min(1.5, down.yaw + dx * 0.005));
-      pitchOff = Math.max(-0.55, Math.min(0.6, down.pitch + dy * 0.004));
+      // down far enough to see your own chest and lap
+      pitchOff = Math.max(-1.1, Math.min(0.6, down.pitch + dy * 0.004));
     } else {
       yawOff = Math.max(-0.9, Math.min(0.9, down.yaw - dx * 0.006));
       pitchOff = Math.max(-0.3, Math.min(0.55, down.pitch + dy * 0.004));
@@ -906,6 +1026,8 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
     const wasTap = !moved;
     down = null;
     if (!wasTap) return;
+    // view yourself: any tap goes back to the table
+    if (meView) { setMe(false); return; }
     const rect = canvas.getBoundingClientRect();
     const p = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
     ray.setFromCamera(p, camera);
@@ -937,10 +1059,18 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
     const dt = Math.min(0.1, Math.max(0, (now - (lastFig || now)) / 1000));
     lastFig = now;
     applyCam();
+    walls.visible = fp || meK > 0.5;
+    mirror.visible = fp && !spectator && meK < 0.5 && !!seats[anchor]?.fig;
+    lampLight.intensity = fp ? 6 : 6 * meK;
     for (let i = 0; i < seatCount; i++) {
       const s = seats[i], f = s.fig;
       if (!f || !s.root.visible) continue;
       const t = lookTargets[i];
+      if (isMe(i)) {
+        f.setFirstPerson(fp && meK < 0.15);
+        // looking at me, I look back
+        if (meK > 0.6) { f.lookAt(camera.position); f.update(dt); continue; }
+      }
       f.lookAt(t === undefined || t < 0 || t === i ? (t === -2 ? tmpW.set(0, 0.05, 0.2) : BOARD_C) : faceOf(t, tmpW));
       f.update(dt);
       if (s.ring.visible || s.glow.visible) { f.headWorld(s.bill.position); }
@@ -961,6 +1091,7 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
     potLabel.set({ style: 'pot', line1: 'Pot ' + opts.fmt(pot.amount) });
     label3(potLabel, { x: POT.x + (portrait ? 0 : 0.62), y: 0.05, z: POT.z + (portrait ? 0.36 : 0.05) }, pot.visible && pot.amount > 0);
     for (let i = 0; i < seatCount; i++) { const st = seats[i].bet; label3(seats[i].amt, { x: st.x, y: st.y + 0.36, z: st.z }, st.visible && st.amount > 0); }
+    renderMirror(now);
     renderer.render(scene, camera);
     dirty = false;
   };
@@ -993,8 +1124,10 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
       tweens.add({ key: 'recenter', dur: 0.6, ease: ease.inOutCubic, update: (k) => { yawOff = y0 * (1 - k); pitchOff = p0 * (1 - k); }, done: () => opts.onOrbit(false) });
     },
     resize() { if (!disposed) resize(); },
+    setMeView(on: boolean) { if (!disposed) setMe(on); },
     setFirstPerson(on: boolean) {
       if (disposed || on === fp) return;
+      if (meView) setMe(false, true);
       fp = on;
       yawOff = 0; pitchOff = 0; opts.onOrbit(false);
       lamp.visible = walls.visible = fp; lampLight.intensity = fp ? 6 : 0; scene.fog = fp ? null : fogO;
