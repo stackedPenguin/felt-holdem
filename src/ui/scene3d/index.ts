@@ -159,12 +159,14 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
   const geoSeat = keep(new THREE.PlaneGeometry(0.3, 0.42));
   const geoMine = keep(new THREE.PlaneGeometry(0.5, 0.7));
   const cardObjs: CardObj[] = [];
-  function makeCard(geo: THREE.PlaneGeometry): CardObj {
+  /** `edge`: pivot on the card's near (bottom) edge instead of its centre, so a tilted card stands on the felt. */
+  function makeCard(geo: THREE.PlaneGeometry, edge = false): CardObj {
     const root = new THREE.Group(), tilt = new THREE.Group(), flip = new THREE.Group();
     root.add(tilt); tilt.add(flip); tilt.rotation.x = -PI / 2;
     const mat = new THREE.MeshStandardMaterial({ map: backTex, alphaTest: 0.5, roughness: 0.55 });
-    const face = new THREE.Mesh(geo, mat); face.position.z = 0.002;
-    const back = new THREE.Mesh(geo, backMat); back.rotation.y = PI; back.position.z = -0.002;
+    const oy = edge ? geo.parameters.height / 2 : 0;
+    const face = new THREE.Mesh(geo, mat); face.position.set(0, oy, 0.002);
+    const back = new THREE.Mesh(geo, backMat); back.rotation.y = PI; back.position.set(0, oy, -0.002);
     flip.add(face, back);
     flip.rotation.y = PI;
     root.visible = false;
@@ -183,7 +185,7 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
     if (c.up === up) return;
     c.up = up;
     const from = c.flip.rotation.y, to = up ? 0 : PI;
-    tweens.add({ key: c.flip, dur, delay, ease: ease.inOutCubic, update: (k) => { c.flip.rotation.y = from + (to - from) * k; c.flip.position.y = Math.sin(k * PI) * 0.12; } });
+    tweens.add({ key: c.flip, dur, delay, ease: ease.inOutCubic, update: (k) => { c.flip.rotation.y = from + (to - from) * k; c.flip.position.z = Math.sin(k * PI) * 0.12; } });
   };
   const place = (c: CardObj, p: V3, yaw: number, tilt = 0) => {
     c.root.position.set(p.x, p.y, p.z); c.root.rotation.y = yaw; c.tilt.rotation.x = -PI / 2 + tilt;
@@ -329,7 +331,7 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
   let geo: SeatGeo[] = [];
   let seatCount = 0, anchor = 0, spectator = false;
   const seats: SeatObj[] = [];
-  const mine: [CardObj, CardObj] = [makeCard(geoMine), makeCard(geoMine)];
+  const mine: [CardObj, CardObj] = [makeCard(geoMine, true), makeCard(geoMine, true)];
   let MY: { cards: V3[]; bet: V3; stack: V3; cup: V3; cap: V3 } = { cards: [], bet: { x: 0, y: 0, z: 0 }, stack: { x: 0, y: 0, z: 0 }, cup: { x: 0, y: 0, z: 0 }, cap: { x: 0, y: 0, z: 0 } };
   const myLabel = new Label('hint', 0.22, pal, fonts);
   const myCap = new Label('cap', 0.24, pal, fonts);
@@ -429,6 +431,7 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
     const me = ovalOff(PI / 2, A, B, 0);
     MY = fp ? {
       // first person: cards just inside the rail in front of my hands, chips to the right, drink on the rail to the left
+      // MY.cards are the card centres on the felt; myCardRoot() turns them into near-edge pivots (cards stand on the felt)
       cards: [{ x: -0.13, y: 0.03, z: me.z - 0.42 }, { x: 0.13, y: 0.035, z: me.z - 0.42 }],
       bet: { x: 0.0, y: 0.015, z: me.z - 1.0 }, stack: { x: 0.5, y: 0.015, z: me.z - 0.32 }, cup: { x: -0.5, y: 0.33, z: me.z + 0.42 },
       cap: { x: 0, y: 0.95, z: me.z - 1.3 },
@@ -450,6 +453,13 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
     }
     myGlow.position.set(0, 0.012, me.z - 0.55);
     myCup.position.set(MY.cup.x, MY.cup.y, MY.cup.z);
+  }
+
+  /** My hole card k at rest: yaw, tilt towards me, and the root (= near-edge pivot) that puts its centre over MY.cards[k]. */
+  function myCardRoot(k: number) {
+    const c = MY.cards[k], yaw = k ? -0.08 : 0.08, tilt = fp ? 0.3 : 0.55;
+    const r = (geoMine.parameters.height / 2) * (fp ? 0.5 : 1) * Math.cos(tilt);
+    return { p: { x: c.x + Math.sin(yaw) * r, y: 0.008 + k * 0.004, z: c.z + Math.cos(yaw) * r }, yaw, tilt };
   }
 
   const visOf = (i: number) => (i - anchor + seatCount) % seatCount;
@@ -482,7 +492,7 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
       }
       spotsFor(i);
     }
-    if (!spectator) for (let k = 0; k < 2; k++) { tweens.finish(mine[k].root); if (mine[k].root.visible) place(mine[k], MY.cards[k], k ? -0.08 : 0.08, fp ? 0.3 : 0.55); }
+    if (!spectator) for (let k = 0; k < 2; k++) { tweens.finish(mine[k].root); if (mine[k].root.visible) { const m = myCardRoot(k); place(mine[k], m.p, m.yaw, m.tilt); } }
     myCup.position.set(MY.cup.x, MY.cup.y, MY.cup.z);
     dirty = true;
   }
@@ -712,10 +722,11 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
         s.protector.visible = false;
         const c = isMe(i) ? mine[round] : s.cards[round];
         tweens.finish(c.root);
-        c.up = false; c.flip.rotation.y = PI; c.flip.position.y = 0; setFace(c, null); c.root.scale.setScalar(1);
-        const to = isMe(i) ? MY.cards[round] : cardSpot(i, round);
-        const yaw = isMe(i) ? (round ? -0.08 : 0.08) : G(i).yaw;
-        const tilt = isMe(i) ? (fp ? 0.3 : 0.55) : 0;
+        c.up = false; c.flip.rotation.y = PI; c.flip.position.z = 0; setFace(c, null); c.root.scale.setScalar(1);
+        const m = isMe(i) ? myCardRoot(round) : null;
+        const to = m ? m.p : cardSpot(i, round);
+        const yaw = m ? m.yaw : G(i).yaw;
+        const tilt = m ? m.tilt : 0;
         if (animate) { flyCard(c, to, yaw, tilt, d * 0.09); d++; }
         else { place(c, to, yaw, tilt); c.root.visible = true; }
         s.dealt = hand!.id; s.mucked = -1; s.showUp = -1;
@@ -821,7 +832,7 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
           else { cards[0].up = cards[1].up = up; cards[0].flip.rotation.y = cards[1].flip.rotation.y = up ? 0 : PI; }
           const showHint = !!myCards && !up && !sv.folded && live && !spectator;
           myLabel.set({ style: 'hint', line1: 'Tap to peek' });
-          label3(myLabel, fp ? { x: 0, y: 0.13, z: MY.cards[0].z - 0.02 } : { x: 0, y: 0.22, z: MY.cards[0].z + 0.42 }, showHint && !meView);
+          label3(myLabel, fp ? { x: 0, y: 0.15, z: MY.cards[0].z - 0.17 } : { x: 0, y: 0.22, z: MY.cards[0].z + 0.42 }, showHint && !meView);
         } else if (sv.cards && s.showUp !== hand.id && s.mucked !== hand.id) {
           s.showUp = hand.id;
           setFace(cards[0], sv.cards[0]); setFace(cards[1], sv.cards[1] ?? null);

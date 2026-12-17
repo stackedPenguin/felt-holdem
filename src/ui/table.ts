@@ -580,7 +580,7 @@ export class TableScreen {
     const raising = !!(L && this.raiseOpen && L.canRaise);
     // while the raise panel is open it takes this row's place, so the table above doesn't lose space to it
     const peek = h('button', { type: 'button', class: 'peek' + (faceUp ? ' up' : ''), 'aria-label': faceUp ? 'Hide my cards' : 'Peek at my cards', disabled: !inHand || me.shown,
-      onclick: () => { this.peekId = this.peekId === hand!.id ? -1 : hand!.id; this.dockSig = ''; this.renderDock(v); } }, cardsEl, hint);
+      onclick: () => { this.peekId = this.peekId === hand!.id ? -1 : hand!.id; this.dockSig = ''; this.render(true); } }, cardsEl, hint);
     if (!raising) d.append(h('div', { class: 'myhand' }, peek, stack));
     else this.raiseCards = cardsEl;
 
