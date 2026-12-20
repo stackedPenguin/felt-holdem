@@ -54,6 +54,8 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   const canvas = renderer.domElement;
   container.append(canvas);
+  // the canvas owns its gestures: no browser page-zoom or scroll on pinch / drag
+  canvas.style.touchAction = 'none';
   const aniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
   const pal: Palette = palette(opts.theme);
   let fonts: Fonts = pageFonts();
@@ -508,19 +510,25 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
   // ---------- camera ----------
   let yawOff = 0, pitchOff = 0, dist = 7, fitDist = 7, basePitch = 0.68, target = new THREE.Vector3(0, 0, -0.35);
   let introK = 1;
+  /** Zoom in from the default framing (0 = default, the furthest out; 1 = closest). zoomK eases towards zoomT. */
+  let zoomT = 0, zoomK = 0;
+  const ZOOM_DIST = 0.45, ZOOM_FOV = 0.4;
+  /** Camera has left its resting framing (orbited or zoomed): shows the re-centre button. */
+  const isAway = () => Math.abs(yawOff) > 0.04 || Math.abs(pitchOff) > 0.04 || zoomT > 0.02;
   /** First-person resting pitch: a touch lower on wide screens so your hands are in the frame. */
   let FP_PITCH = -0.26;
   /** Projection of the current table view (overhead or first person); the view-yourself camera blends away from it. */
   const proj = { fov: 50, near: 0.1, offY: 0 };
-  let projK = -1;
+  let projK = -1, projZ = 0;
   function applyProj() {
     const w = container.clientWidth || 1, h = container.clientHeight || 1, k = meK;
     const meFov = camera.aspect < 0.8 ? 50 : 38, meOff = camera.aspect < 0.8 ? h * 0.05 : 0;
-    camera.fov = proj.fov + (meFov - proj.fov) * k;
+    const fov = fp ? proj.fov * (1 - (1 - ZOOM_FOV) * zoomK) : proj.fov;
+    camera.fov = fov + (meFov - fov) * k;
     camera.near = proj.near + (0.08 - proj.near) * k;
     camera.setViewOffset(w, h, 0, proj.offY + (meOff - proj.offY) * k, w, h);
     camera.updateProjectionMatrix();
-    projK = k;
+    projK = k; projZ = zoomK;
   }
   function fit() {
     const w = container.clientWidth || 1, h = container.clientHeight || 1;
@@ -602,11 +610,11 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
     } else {
       const k = introK;
       const pitch = basePitch + op + (1 - k) * (1.42 - basePitch);
-      const d = dist * (1 + (1 - k) * 0.55);
+      const d = dist * (1 - (1 - ZOOM_DIST) * zoomK) * (1 + (1 - k) * 0.55);
       placeCam(d, Math.min(1.5, pitch), oy + (1 - k) * 0.5);
     }
     if (meK > 0) blendMe();
-    if (projK !== meK) applyProj();
+    if (projK !== meK || (fp && zoomK !== projZ)) applyProj();
     // figures face the camera (screen-aligned, but kept upright)
     camera.updateMatrixWorld();
     for (const s of seats) s.bill.quaternion.copy(camera.quaternion);
@@ -650,6 +658,7 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
     if (on === meView && !instant) return;
     const changed = on !== meView;
     meView = on;
+    zoomT = 0;
     const k0 = meK, y0 = yawOff, p0 = pitchOff;
     if (instant) { tweens.finish('me'); meK = on ? 1 : 0; yawOff = pitchOff = 0; }
     else tweens.add({ key: 'me', dur: 1.1, ease: ease.inOutCubic, update: (k) => { meK = k0 + ((on ? 1 : 0) - k0) * k; yawOff = y0 * (1 - k); pitchOff = p0 * (1 - k); } });
@@ -1008,13 +1017,41 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
   // ---------- input: drag to orbit, tap to peek / seat ----------
   const ray = new THREE.Raycaster();
   let down: { x: number; y: number; yaw: number; pitch: number; id: number } | null = null, moved = false;
-  const onDown = (e: PointerEvent) => { down = { x: e.clientX, y: e.clientY, yaw: yawOff, pitch: pitchOff, id: e.pointerId }; moved = false; };
+  // two fingers on the canvas pinch-zoom; while they are down there is no drag and no tap
+  const touches = new Map<number, { x: number; y: number }>();
+  let pinch: { d0: number; z0: number } | null = null;
+  const spread = () => { const [a, b] = [...touches.values()]; return Math.hypot(a.x - b.x, a.y - b.y) || 1; };
+  const setZoom = (z: number) => {
+    if (meView) return;
+    const was = isAway();
+    zoomT = Math.max(0, Math.min(1, z));
+    if (isAway() !== was) opts.onOrbit(!was);
+    dirty = true;
+  };
+  const onDown = (e: PointerEvent) => {
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size >= 2) {
+      // second finger: cancel the one-finger drag / tap and start a pinch
+      if (down) { try { canvas.releasePointerCapture(down.id); } catch { /* ignore */ } }
+      down = null; moved = true;
+      pinch = { d0: spread(), z0: zoomT };
+      return;
+    }
+    down = { x: e.clientX, y: e.clientY, yaw: yawOff, pitch: pitchOff, id: e.pointerId }; moved = false;
+  };
   const onMove = (e: PointerEvent) => {
+    const t = touches.get(e.pointerId);
+    if (t) { t.x = e.clientX; t.y = e.clientY; }
+    if (pinch && touches.size >= 2) {
+      // spreading the fingers by ~2.3x goes from the default framing to the closest
+      setZoom(pinch.z0 + Math.log(spread() / pinch.d0) / Math.log(2.3));
+      return;
+    }
     if (!down || e.pointerId !== down.id) return;
     const dx = e.clientX - down.x, dy = e.clientY - down.y;
     if (!moved && Math.hypot(dx, dy) < 8) return;
     if (!moved) { moved = true; try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ } }
-    const was = Math.abs(yawOff) > 0.04 || Math.abs(pitchOff) > 0.04;
+    const was = isAway();
     if (meView) {
       // orbit round my character
       yawOff = Math.max(-1.3, Math.min(1.3, down.yaw - dx * 0.007));
@@ -1028,11 +1065,13 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
       yawOff = Math.max(-0.9, Math.min(0.9, down.yaw - dx * 0.006));
       pitchOff = Math.max(-0.3, Math.min(0.55, down.pitch + dy * 0.004));
     }
-    const away = Math.abs(yawOff) > 0.04 || Math.abs(pitchOff) > 0.04;
+    const away = isAway();
     if (away !== was) opts.onOrbit(away);
     dirty = true;
   };
   const onUp = (e: PointerEvent) => {
+    touches.delete(e.pointerId);
+    if (touches.size < 2) pinch = null;
     if (!down || e.pointerId !== down.id) return;
     const wasTap = !moved;
     down = null;
@@ -1049,6 +1088,15 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
     const hit = ray.intersectObjects(seatT, false)[0];
     if (hit) opts.onSeatTap(hit.object.userData.seat);
   };
+  // mouse wheel / trackpad (a trackpad pinch arrives as a ctrl+wheel): zoom, never page-zoom
+  const onWheel = (e: WheelEvent) => {
+    e.preventDefault();
+    const px = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+    setZoom(zoomT - px * (e.ctrlKey ? 0.01 : 0.0015));
+  };
+  const onGesture = (e: Event) => e.preventDefault();
+  canvas.addEventListener('wheel', onWheel, { passive: false });
+  canvas.addEventListener('gesturestart', onGesture);
   canvas.addEventListener('pointerdown', onDown);
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', onUp);
@@ -1057,10 +1105,14 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
   canvas.addEventListener('webglcontextlost', onLost);
 
   // ---------- loop ----------
-  let raf = 0, lastRender = 0, lastFig = 0, disposed = false;
+  let raf = 0, lastRender = 0, lastFig = 0, lastZoom = 0, disposed = false;
   const loop = (now: number) => {
     raf = requestAnimationFrame(loop);
     const anim = tweens.tick(now);
+    // light damping on the zoom
+    const zdt = Math.min(0.1, Math.max(0, (now - (lastZoom || now)) / 1000));
+    lastZoom = now;
+    if (zoomK !== zoomT) { zoomK += (zoomT - zoomK) * (1 - Math.exp(-zdt * 14)); if (Math.abs(zoomT - zoomK) < 1e-3) zoomK = zoomT; dirty = true; }
     // characters breathe and blink: 30 fps when nothing else moves, full rate while a clip plays
     let figs = false, busy = false;
     for (const s of seats) if (s.fig && s.root.visible) { figs = true; if (s.fig.busy) busy = true; }
@@ -1132,6 +1184,7 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
     emote(seat, id, text, extra) { if (!disposed) emote(seat, id, text, extra); },
     recenter() {
       const y0 = yawOff, p0 = pitchOff;
+      zoomT = 0; dirty = true;
       tweens.add({ key: 'recenter', dur: 0.6, ease: ease.inOutCubic, update: (k) => { yawOff = y0 * (1 - k); pitchOff = p0 * (1 - k); }, done: () => opts.onOrbit(false) });
     },
     resize() { if (!disposed) resize(); },
@@ -1140,7 +1193,7 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
       if (disposed || on === fp) return;
       if (meView) setMe(false, true);
       fp = on;
-      yawOff = 0; pitchOff = 0; opts.onOrbit(false);
+      yawOff = 0; pitchOff = 0; zoomT = zoomK = 0; opts.onOrbit(false);
       lamp.visible = walls.visible = fp; lampLight.intensity = fp ? 6 : 0; scene.fog = fp ? null : fogO;
       resize();
       if (prev) sync(prev, peekedNow);
@@ -1153,6 +1206,8 @@ export function mount(container: HTMLElement, opts: Scene3DOptions): Scene3D {
       disposed = true;
       cancelAnimationFrame(raf);
       canvas.removeEventListener('pointerdown', onDown);
+      canvas.removeEventListener('wheel', onWheel);
+      canvas.removeEventListener('gesturestart', onGesture);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
